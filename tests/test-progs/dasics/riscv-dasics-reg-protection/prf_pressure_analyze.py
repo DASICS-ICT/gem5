@@ -21,6 +21,12 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def entry_destinations(count):
+    """The first count entry writes overwrite saved registers."""
+    require(count in (0, 11, 12), "expected 0, 11 or 12 overwritten registers")
+    return SAVED[:count] + SCRATCH[count:]
+
+
 def program(elf, k):
     with elf.open("rb") as f:
         image = ELFFile(f)
@@ -44,7 +50,7 @@ def program(elf, k):
         load == entry + 48 and begin == load + 4 and end == begin + 512,
         "unexpected B layout",
     )
-    for i, dest in enumerate(SAVED if k == 12 else SCRATCH):
+    for i, dest in enumerate(entry_destinations(k)):
         n = entry + 4 * i - base
         word = int.from_bytes(text[n : n + 4], "little")
         require(
@@ -114,7 +120,7 @@ def measured_retirements(trace, syms, leave):
 
 def analyze(trace, elf, config, k, rob_entries=96, int_regs=128):
     trace, elf, config = map(Path, (trace, elf, config))
-    require(k in (0, 12), "clobber must be 0 or 12")
+    expected_entry = entry_destinations(k)
     cfg = configparser.ConfigParser(interpolation=None)
     cfg.read(config)
     cpu = cfg["system.cpu"]
@@ -323,8 +329,9 @@ def analyze(trace, elf, config, k, rob_entries=96, int_regs=128):
         "protected slots were not fully restored",
     )
     require(
-        len(entry_renames) == 12
-        and len(observed_holds) == k
+        tuple(entry_renames[sn][0] for sn in sorted(entry_renames))
+        == expected_entry
+        and sorted(row["arch"] for row in observed_holds) == sorted(SAVED[:k])
         and len(renamed) == 128,
         "incomplete hold or Rename trace",
     )
@@ -399,13 +406,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("trace", "elf", "config", "outdir"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--clobber", type=int, choices=(0, 12), required=True)
+    parser.add_argument(
+        "--clobber", type=int, choices=(0, 11, 12), required=True
+    )
     parser.add_argument(
         "--rob-entries", type=int, choices=(96, 128), default=96
     )
-    parser.add_argument(
-        "--int-regs", type=int, choices=(128, 160), default=128
-    )
+    parser.add_argument("--int-regs", type=int, default=128)
     args = parser.parse_args()
     result = analyze(
         args.trace,

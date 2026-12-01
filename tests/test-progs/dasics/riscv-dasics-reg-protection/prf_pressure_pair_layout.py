@@ -3,9 +3,9 @@
 
 import struct
 
+from check_clobber import SAVED
 from elftools.elf.elffile import ELFFile
 from run_prf_pressure import (
-    SAVED,
     inspect_image,
     require,
 )
@@ -128,12 +128,15 @@ def gate_image(elf_path, syms, hardware):
 
 
 def inspect_pair(hw_paths, sw_paths):
+    require(
+        hw_paths and hw_paths.keys() == sw_paths.keys(), "Gate variants differ"
+    )
     addresses = {}
     fixed_image = None
     for mode, paths in (("hw", hw_paths), ("sw", sw_paths)):
         addresses[mode] = {}
         fixed_gate = None
-        for k in (0, 12):
+        for k in sorted(paths):
             hardware = mode == "hw"
             symbols, segments = inspect_image(paths[k], k, hardware=hardware)
             gate, raw_gate = gate_image(paths[k], symbols, hardware)

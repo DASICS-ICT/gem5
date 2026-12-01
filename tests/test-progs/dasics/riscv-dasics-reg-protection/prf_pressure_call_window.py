@@ -5,16 +5,19 @@ from pathlib import Path
 
 from prf_pressure_analyze import (
     SAVED,
-    SCRATCH,
     decode_prf,
+    entry_destinations,
     lines,
     require,
 )
 
 
-def extract_call(trace, symbols, transfer_pc, count, mode, period=500):
+def extract_call(
+    trace, symbols, transfer_pc, count, mode, period=500, *, tail_timing=False
+):
     """Use the caller's actual jump and first resumed instruction."""
-    require(mode in ("sw", "hw") and count in (0, 12), "invalid gate or count")
+    require(mode in ("sw", "hw"), "invalid gate")
+    expected_entry = entry_destinations(count)
     require(period > 0, "invalid CPU clock")
     trace = Path(trace)
     resume = symbols["prf_measure_return"]
@@ -80,7 +83,10 @@ def extract_call(trace, symbols, transfer_pc, count, mode, period=500):
     packets = []
     owners = {"protect": [], "hold": [], "release": []}
     entry_writes = {}
-    entry_sns = {by_pc[pc][0] for pc in range(first, load_pc, 4)}
+    entry_sns = {by_pc[pc][0]: pc for pc in range(first, load_pc, 4)}
+    last_pc = end - 4
+    last_sn, last_retire = by_pc[last_pc]
+    last_rename = None
     with lines(trace) as stream:
         for line in stream:
             if ": PRF " not in line or ": PRF retire " in line:
@@ -97,11 +103,25 @@ def extract_call(trace, symbols, transfer_pc, count, mode, period=500):
                 packets.append((kind, tick))
             elif sn in entry_sns and kind == "rename":
                 require(
-                    sn not in entry_writes, "duplicate integer destination"
+                    sn not in entry_writes and event["pc"] == entry_sns[sn],
+                    "unexpected entry write Rename",
                 )
-                entry_writes[sn] = event["arch"]
+                entry_writes[sn] = (event["arch"], event["old"])
+            elif tail_timing and sn == last_sn and kind == "rename":
+                require(
+                    last_rename is None
+                    and event["pc"] == last_pc
+                    and event["new"] != event["old"],
+                    "unexpected final pressure write Rename",
+                )
+                last_rename = tick
             elif call_sn < sn < resume_sn and kind in owners:
-                owners[kind].append((event["arch"], event["phys"]))
+                owner = (event["arch"], event["phys"])
+                if kind == "hold":
+                    require(
+                        entry_writes.get(sn) == owner, "misattributed hold"
+                    )
+                owners[kind].append(owner)
 
     require(
         [kind for kind, _ in packets] == ["send", "response"]
@@ -109,8 +129,9 @@ def extract_call(trace, symbols, transfer_pc, count, mode, period=500):
         "expected one accepted load and one full response",
     )
     require(
-        [entry_writes.get(sn) for sn in sorted(entry_sns)]
-        == list(SAVED if count else SCRATCH),
+        entry_writes.keys() == entry_sns.keys()
+        and tuple(entry_writes[sn][0] for sn in sorted(entry_sns))
+        == expected_entry,
         "unexpected destinations in the twelve B entry writes",
     )
     saved = owners["protect"]
@@ -124,7 +145,8 @@ def extract_call(trace, symbols, transfer_pc, count, mode, period=500):
             sorted(r for r, _ in saved) == sorted(SAVED)
             and len({p for _, p in saved}) == len(SAVED)
             and sorted(owners["release"]) == sorted(saved)
-            and sorted(owners["hold"]) == (sorted(saved) if count else []),
+            and sorted(owners["hold"])
+            == sorted(owner for owner in saved if owner[0] in expected_entry),
             "hardware gate history differs from the selected B overwrites",
         )
 
@@ -138,7 +160,7 @@ def extract_call(trace, symbols, transfer_pc, count, mode, period=500):
     require(
         all((t - call) % period == 0 for t in times), "fractional CPU cycle"
     )
-    return dict(
+    result = dict(
         call_pc=transfer_pc,
         resume_pc=resume,
         call_tick=call,
@@ -163,3 +185,26 @@ def extract_call(trace, symbols, transfer_pc, count, mode, period=500):
         deferred_mappings=len(owners["hold"]),
         released_mappings=len(owners["release"]),
     )
+    if tail_timing:
+        # The committed SN selects the surviving Rename of the last static
+        # write, including when that Rename preceded the data response.
+        require(
+            last_rename is not None
+            and last_rename <= last_retire <= b_ret
+            and all(
+                (tick - response) % period == 0
+                for tick in (last_rename, last_retire)
+            ),
+            "invalid final pressure write timing",
+        )
+        result.update(
+            last_write_pc=last_pc,
+            last_write_sn=last_sn,
+            last_write_rename_tick=last_rename,
+            last_write_retire_tick=last_retire,
+            response_to_last_write_rename_cycles=(last_rename - response)
+            // period,
+            response_to_last_write_retire_cycles=(last_retire - response)
+            // period,
+        )
+    return result

@@ -3,8 +3,9 @@
 #ifndef USE_INT_PROREG
 #define USE_INT_PROREG 1
 #endif
-#if !defined(PRF_CLOBBERS) || (PRF_CLOBBERS != 0 && PRF_CLOBBERS != 12)
-#error Select zero or twelve protected integer destinations
+#if !defined(PRF_CLOBBERS) || \
+    (PRF_CLOBBERS != 0 && PRF_CLOBBERS != 11 && PRF_CLOBBERS != 12)
+#error Select zero, eleven or twelve protected integer destinations
 #endif
 #include "runtime.inc"
 
@@ -61,10 +62,12 @@ user_done:
     .globl prf_slow_load, prf_writes_begin, prf_writes_end
 callee_entry:
 prf_clobber_begin:
-    /* Only the twelve rd fields differ between the two images. */
+    /* The 11- and 12-register cases differ only in the final destination. */
     .set n, 0
 #if PRF_CLOBBERS == 12
     .irp reg,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11
+#elif PRF_CLOBBERS == 11
+    .irp reg,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,a5
 #else
     .irp reg,t0,t1,t2,t3,t4,t5,t6,a1,a2,a3,a4,a5
 #endif

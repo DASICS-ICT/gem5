@@ -556,13 +556,13 @@ def configure_memory(system):
     system.mem_ctrl.port = system.membus.mem_side_ports
 
 
-def run_model(profile):
+def run_model(profile, *, argv=None):
     parser = argparse.ArgumentParser(description=profile["name"])
     parser.add_argument("binary", help="RV64 bare-metal ELF")
     parser.add_argument(
         "--vlen", type=int, choices=(128, 256, 512, 1024), default=128
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     system = RiscvSystem(mem_mode="timing", cache_line_size=64)
     system.mem_ranges = [AddrRange(0x80000000, size="8GiB")]

@@ -54,7 +54,16 @@ def model(path, elf, rob_entries, int_regs):
 
 
 def read_case(
-    directory, elf, labels, k, mode, rob_entries, int_regs, archived
+    directory,
+    elf,
+    labels,
+    k,
+    mode,
+    rob_entries,
+    int_regs,
+    archived,
+    *,
+    tail_timing=False,
 ):
     simulation = json.loads((directory / "simulation.json").read_text())
     require(
@@ -73,7 +82,13 @@ def read_case(
     period, config = model(path, elf, rob_entries, int_regs)
     trace = directory / "m5out/debug.trace.gz"
     call = extract_call(
-        trace, labels, labels["caller_transfer"], k, mode, period
+        trace,
+        labels,
+        labels["caller_transfer"],
+        k,
+        mode,
+        period,
+        tail_timing=tail_timing,
     )
     cache = cache_path(
         trace, labels, call["load_send_tick"], call["load_response_tick"]

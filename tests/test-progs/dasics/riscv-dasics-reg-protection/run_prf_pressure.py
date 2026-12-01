@@ -10,10 +10,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from check_clobber import (
-    INT_SCRATCH,
-    SAVED,
-)
+from check_clobber import INT_SCRATCH
 from elftools.elf.elffile import ELFFile
 from measure import (
     REPO,
@@ -22,6 +19,7 @@ from measure import (
     run_process,
     write_json,
 )
+from prf_pressure_analyze import entry_destinations
 
 FLAGS = "O3RegPressure,FreeList,ClassicCachePath,HWPrefetch"
 PRESSURE_CONFIGS = {
@@ -29,6 +27,7 @@ PRESSURE_CONFIGS = {
     (128, 128): "riscv_prf_pressure_o3_v5_full_rob128.py",
     (128, 160): "riscv_prf_pressure_o3_v5_full_rob128_int160.py",
 }
+
 NAMES = (
     "prf_clobber_begin",
     "prf_clobber_end",
@@ -44,6 +43,14 @@ NAMES = (
     "return_gate",
     "callee_entry",
 )
+
+
+def configuration(rob_entries, int_regs):
+    if rob_entries == 128 and 48 <= int_regs < 128:
+        return PRESSURE_CONFIGS[128, 128], ["--int-regs", str(int_regs)]
+    key = rob_entries, int_regs
+    require(key in PRESSURE_CONFIGS, "Unsupported ROB and integer PRF sizes")
+    return PRESSURE_CONFIGS[key], []
 
 
 def inspect_image(path, count, *, hardware=True):
@@ -88,7 +95,7 @@ def inspect_image(path, count, *, hardware=True):
             word(load) == 0x00053503 and word(end) == 0x8067,
             f"{path}: expected ld a0,0(a0) and ret",
         )
-        for i, rd in enumerate(SAVED if count else INT_SCRATCH):
+        for i, rd in enumerate(entry_destinations(count)):
             pc = start + 4 * i
             w = word(pc)
             require(
@@ -131,10 +138,6 @@ def inspect_image(path, count, *, hardware=True):
 
 
 def check_config(path, rob_entries=96, int_regs=128):
-    require(
-        (rob_entries, int_regs) in PRESSURE_CONFIGS,
-        "Unsupported experimental ROB and integer PRF configuration",
-    )
     cfg = configparser.ConfigParser(interpolation=None)
     with path.open() as src:
         cfg.read_file(src)
@@ -263,9 +266,8 @@ def cache_path(trace, symbols, send, response):
 
 
 def run_simulation(directory, elf, rob_entries=96, int_regs=128):
-    config_script = (
-        REPO / "configs/dasics" / PRESSURE_CONFIGS[rob_entries, int_regs]
-    )
+    script, options = configuration(rob_entries, int_regs)
+    config_script = REPO / "configs/dasics" / script
     directory.mkdir()
     m5out = directory / "m5out"
     command = [
@@ -275,6 +277,7 @@ def run_simulation(directory, elf, rob_entries=96, int_regs=128):
         f"--debug-flags={FLAGS}",
         "--debug-file=debug.trace.gz",
         str(config_script),
+        *options,
         str(elf),
     ]
     run = run_process(directory, command, 300)

@@ -51,7 +51,7 @@ VEC_ELFS := $(foreach mode,$(VEC_MODES),$(foreach body,empty compute,\
 VEC_CHECKS := $(addprefix $(VEC_BUILD)/vector-check-,standard.elf variant.elf)
 
 .PHONY: all roi sequence-roi sequence-full-roi proreg-roi proreg-gf-roi clobber-roi fp-clobber-roi \
-    vector-roi vector-roi-all $(VEC_WIDTH_TARGETS) prf-pressure prf-pressure-software run clean
+    vector-roi vector-roi-all $(VEC_WIDTH_TARGETS) prf-pressure prf-pressure-software prf-pressure-k11 run clean
 
 all: $(ELFS) $(SEQUENCE_ELFS) $(SEQUENCE_FULL_ELFS)
 
@@ -59,13 +59,15 @@ roi: $(ROI_ELFS)
 
 prf-pressure: $(PRF_ELFS)
 
-$(PRF_ELFS): ../build/prf-pressure/k%.elf: prf-pressure.S $(COMMON) $(MAKEFILE_LIST)
+prf-pressure-k11: ../build/prf-pressure/k11.elf ../build/prf-pressure/software/k11.elf
+
+$(PRF_ELFS) ../build/prf-pressure/k11.elf: ../build/prf-pressure/k%.elf: prf-pressure.S $(COMMON) $(MAKEFILE_LIST)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DPRF_CLOBBERS=$* $(LDFLAGS) -o $@ $<
 
 prf-pressure-software: $(PRF_SOFTWARE_ELFS)
 
-$(PRF_SOFTWARE_ELFS): ../build/prf-pressure/software/k%.elf: prf-pressure.S $(COMMON) $(MAKEFILE_LIST)
+$(PRF_SOFTWARE_ELFS) ../build/prf-pressure/software/k11.elf: ../build/prf-pressure/software/k%.elf: prf-pressure.S $(COMMON) $(MAKEFILE_LIST)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DUSE_INT_PROREG=0 -DPRF_CLOBBERS=$* $(LDFLAGS) -o $@ $<
 
@@ -151,6 +153,7 @@ run: all
 
 clean:
 	rm -f $(ELFS) $(PRF_ELFS) $(PRF_SOFTWARE_ELFS) $(SEQUENCE_ELFS) $(SEQUENCE_FULL_ELFS) $(SEQUENCE_ROI_ELFS) \
+	    ../build/prf-pressure/k11.elf ../build/prf-pressure/software/k11.elf \
 	    $(SEQUENCE_FULL_ROI_ELFS) $(SCALAR_ROI_ELFS) \
 	    $(foreach dir,../build $(addprefix ../build/vlen-,256 512 1024),\
 	      $(addprefix $(dir)/,$(notdir $(VEC_CHECKS))) \

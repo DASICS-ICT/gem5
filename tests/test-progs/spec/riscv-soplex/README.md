@@ -116,3 +116,15 @@ python3 -B "$case_dir/protected/run_perf.py" \
 计时版在五个数据行调用点直接调用门。模拟器记录调用指令和返回 A 后第一条指令的退休 tick，再用 `config.ini` 中的 CPU 时钟周期换算。B 内读取持久游标的指令标记续调，设置返回值为 NULL 的指令标记分词结束。两份 ELF 的对应调用点、B 代码、数据和门入口均须同址。[静态检查](protected/perf_sites.py) · [计时入口](protected/run_perf.py)
 
 `paired-calls.csv` 按调用点和动态出现次序列出两版的起止 tick、周期和差额。`summary.json` 按首调返回 token、续调返回 token、续调返回 NULL 汇总，同时给出整程序及窗口外周期差、实际与预期的退休指令和访存指令差额。每类节省比例以该类软件门窗口的总周期为分母。[配对和统计](protected/perf_compare.py)
+
+### 核对保留旧值时的整数空闲项
+
+沿用上节通过的 `perf_batch`，使用带 `O3RegPressure` 的 DASICS 版 gem5。
+
+```bash
+pressure_batch=$(mktemp -d "$case_dir/build/runs/strtok-prf-XXXXXX")
+python3 -B "$case_dir/protected/run_pressure.py" \
+    --ordinary-case "$ordinary" --paired-batch "$perf_batch" --batch "$pressure_batch"
+```
+
+`pressure-calls.csv` 将每次调用的整数延迟回收峰值、保留与分配重叠时的最低余量和原有软件门、硬件门的周期按序配对。`summary.json` 给出三类调用各自的分布。重算已有轨迹时，在同一命令后加 `--replay`。[前置实验与判读方法](../../dasics/riscv-dasics-reg-protection/experiments/2026-11-28-integer-prf-pressure.md)
