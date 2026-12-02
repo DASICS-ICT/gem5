@@ -12,6 +12,11 @@
     .equ prefix_callee_value, 0x101
     .equ prefix_save_address, context_frame + CTX_GPR_SAVE
     .equ prefix_borrower_value, prefix_cold_word
+#ifdef FIRST_RMW
+    .equ prefix_result_value, prefix_caller_value + 1
+#else
+    .equ prefix_result_value, prefix_caller_value
+#endif
 
     .section .text.trusted,"ax",@progbits
 trusted_entry:
@@ -67,6 +72,11 @@ prefix_pressure_begin:
     .endr
 prefix_pressure_end:
 prefix_first_read:
+#ifdef FIRST_RMW
+    addi    s0, s0, 1
+prefix_store_result:
+    sd      s0, -8(sp)
+#else
     sd      s0, -8(sp)
 prefix_reuse:
     addi    s0, s0, 1
@@ -74,13 +84,17 @@ prefix_reuse:
 prefix_verify_reuse:
     bne     s0, t1, prefix_bad
 #endif
+#endif
 prefix_check_borrower:
     bne     t2, a4, prefix_bad
-    li      t1, prefix_caller_value
+    li      t1, prefix_result_value
 prefix_check_result:
     ld      t3, -8(sp)
 prefix_verify_result:
     bne     t3, t1, prefix_bad
+#ifdef FIRST_RMW
+    li      t1, prefix_caller_value
+#endif
 prefix_check_slot:
     ld      t3, CTX_GPR_SAVE(t0)
 prefix_verify_slot:

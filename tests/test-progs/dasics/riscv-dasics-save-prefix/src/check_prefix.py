@@ -281,7 +281,7 @@ def check_retirement(trace, symbols, case):
         f"Borrowed P{held} crossed the free list before LEAVE retirement",
     )
 
-    if case in ("load", "load-squash"):
+    if case in ("load", "load-squash", "first-rmw"):
         require(
             pc("caller_value") == "0x401"
             and pc("borrower_value") != pc("caller_value"),
@@ -294,6 +294,9 @@ def check_retirement(trace, symbols, case):
             rf"addr={pc('borrower_value')} size=8\b"
         )
         ordered(cold_access, cold, retired("check_callee"), leave_retire)
+    if case == "first-rmw":
+        check_first_rmw(events, save, leave_slot, leave_retire)
+        return
     if case == "load-squash":
         check_load_squash(events, leave_retire, save)
         return
@@ -565,6 +568,174 @@ def load_allocation(events, name):
     return inject, moves[0]
 
 
+def check_first_rmw_elf(nm, elf, symbols):
+    first = symbols["prefix_first_read"]
+    store = symbols["prefix_store_result"]
+    require(
+        store == first + 4, "Expected the result store right after the RMW"
+    )
+    disasm = subprocess.check_output(
+        [
+            nm.removesuffix("nm") + "objdump",
+            "-d",
+            f"--start-address={first}",
+            f"--stop-address={store + 4}",
+            elf,
+        ],
+        text=True,
+    )
+    # Check the linked words at the probe PCs, independently of aliases.
+    for pc, word, instruction in (
+        (first, "00140413", "addi s0,s0,1"),
+        (store, "fe813c23", "sd s0,-8(sp)"),
+    ):
+        require(
+            re.search(rf"^ *{pc:x}:\s+{word}\b", disasm, re.MULTILINE),
+            f"Expected {instruction} at {pc:#x}",
+        )
+
+
+def check_first_rmw(events, save, leave_slot, leave):
+    trace, one, pc = events.text, events.one, events.pc
+    first = pc("first_read")
+    slot, stack = pc("save_address"), pc("result_address")
+    caller, incremented = pc("caller_value"), pc("result_value")
+    require(slot != stack and incremented == "0x402", "Bad guest signatures")
+
+    inject, q_pop = load_allocation(events, "first_read")
+    load, owner, q = inject.group(1, 2, 3)
+    ordered(leave_slot, q_pop, inject)
+    require(
+        not re.search(
+            r"Looking up integer arch reg 8,|Renaming arch reg 8 \(integer\)",
+            trace[leave_slot.end() : q_pop.start()],
+        ),
+        "An instruction used s0 between LEAVE and the first RMW's LOAD",
+    )
+    odd = [
+        sn
+        for sn in re.findall(
+            r"\[sn:(\d+)\] Inserting PC \S+ into ROB\.", trace
+        )
+        if int(sn) % 2
+    ]
+    require(
+        trace.count("PRF load-inject ") == 1 and odd == [save, load],
+        "Expected one SAVE and only the first RMW's LOAD",
+    )
+
+    source = one(
+        rf"PRF load-consumer tid=0 sn={owner} src=0 phys={q} ready=([01])\b"
+    )
+    dest = one(
+        rf"PRF rename tid=0 sn={owner} pc={first} arch=8 old={q} new=(\d+)\b"
+    )
+    r = dest[1]
+    ordered(inject, source, dest)
+    moves = re.findall(
+        r"(Dequeue|Enqueue) integer P(\d+)\b",
+        trace[source.end() : dest.start()],
+    )
+    require(
+        r != q and moves == [("Dequeue", r)],
+        f"RMW did not allocate a distinct destination after binding P{q}",
+    )
+    send, result = load_writeback(events, load, first, q, check_prf=True)
+    if source.start() < result.start():
+        require(source[1] == "0", "RMW source was ready before LOAD writeback")
+    issue = events.find(
+        rf"Thread 0: Issuing instruction PC \({first}=>\S+ \[sn:{owner}\]"
+    )
+    reg_read = r"[^\n]*RegFile: Access to int register"
+    execute = one(
+        rf"Execute: Processing PC \({first}=>\S+, \[tid:0\] \[sn:{owner}\]\.\n"
+        rf"{reg_read} {q}, has data {caller}\n"
+        rf"[^\n]*RegFile: Setting int register {r} to {incremented}\b"
+    )
+    owner_retire = events.retired("first_read", owner)
+    load_retire = one(
+        rf"PRF load-retire tid=0 sn={load} owner={owner} arch=8 "
+        rf"phys={q} addr={slot}\b"
+    )
+    ordered(inject, send, result, issue, execute, owner_retire)
+    ordered(dest, issue)
+    ordered(
+        leave, events.retired("first_read", load), load_retire, owner_retire
+    )
+
+    store = events.retired("store_result")
+    store_pc = pc("store_result")
+    # Address translation may replay a store. Follow the execution that
+    # actually populated this store's SQ entry, including its data operand.
+    stored = one(
+        rf"Executing store PC \({store_pc}=>\S+ \[sn:{store[1]}\]\n"
+        rf"{reg_read} \d+, has data \S+\n"
+        rf"{reg_read} {r}, has data {incremented}\n"
+        rf"[^\n]*Doing write to store idx \d+, addr {stack} "
+        rf"\| storeHead:\d+ \[sn:{store[1]}\]"
+    )
+    ordered(execute, stored, store)
+    check_load_signature(events, owner_retire, store)
+    # Read the two distinct words back and check what the retired comparisons
+    # actually saw. Either load may have forwarded from an older store.
+    for name, address, value in (
+        ("result", stack, incremented),
+        ("slot", slot, caller),
+    ):
+        check, verify = f"check_{name}", f"verify_{name}"
+        read = events.retired(check)
+        compared = events.retired(verify)
+        access = events.find(
+            rf"Executing load PC \({pc(check)}=>\S+, \[sn:{read[1]}\]\n"
+            rf"{reg_read} \d+, has data \S+\n"
+            rf"[^\n]*Read called, [^\n]* addr: {address}\b"
+        )
+        comparison = one(
+            rf"Execute: Processing PC \({pc(verify)}=>\S+, "
+            rf"\[tid:0\] \[sn:{compared[1]}\]\.\n"
+            rf"{reg_read} \d+, has data {value}\n"
+            rf"{reg_read} \d+, has data {value}\b"
+        )
+        ordered(access, comparison, compared)
+
+    check_rmw_return(events, q, q_pop, owner, owner_retire)
+    print(
+        f"tid=0 LOAD {load} restored {caller} to P{q}. First RMW {owner} "
+        f"read P{q}, wrote {incremented} to P{r}, and returned P{q} once. "
+        f"Store {store[1]} read P{r}. The guest verified {incremented} at "
+        f"{stack} and the original {caller} at {slot}."
+    )
+
+
+def check_rmw_return(events, q, q_pop, owner, owner_retire):
+    # The first feedback covering the owner can include younger retirements.
+    headers = re.compile(
+        r"(\d+): \S+: \[tid:0\] Removing a committed instruction from the "
+        r"history buffer 0 \(size=\d+\), until \[sn:(\d+)\]\."
+    )
+    batches = headers.finditer(events.text, owner_retire.end())
+    batch = next((m for m in batches if int(m[2]) >= int(owner)), None)
+    require(batch, f"Missing Rename retirement feedback for RMW {owner}")
+    release = events.one(
+        rf"\b{batch[1]}: \S+: \[tid:0\] Retiring rename of reg {q} "
+        rf"\(integer\), \[sn:{owner}\]\.\n"
+        rf" *{batch[1]}: \S+: Enqueue integer P{q}\b"
+    )
+    ordered(batch, release)
+    fifo = re.compile(rf"(Enqueue|Dequeue) integer P{q}\b")
+    moves = fifo.finditer(events.text, q_pop.end())
+    first_move = next(moves, None)
+    require(
+        first_move and first_move.end() == release.end(),
+        f"Premature return of P{q}",
+    )
+    following = next(moves, None)
+    require(
+        following is None or following[1] == "Dequeue",
+        f"Duplicate return of P{q}",
+    )
+
+
 def check_load_squash(events, leave, save):
     trace = events.text
     pc, one, retired = events.pc, events.one, events.retired
@@ -659,7 +830,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--case",
-        choices=("squash", "retire", "load", "load-squash"),
+        choices=("squash", "retire", "load", "load-squash", "first-rmw"),
         default="squash",
     )
     parser.add_argument("nm")
@@ -677,7 +848,7 @@ def main():
             )
         trace = args.outdir / "save-prefix.trace.gz"
         flags = "O3RegPressure,Rename,Commit,ROB,IQ,FreeList,LSQUnit"
-        if args.case == "load-squash":
+        if args.case in ("load-squash", "first-rmw"):
             flags += ",IEW"
         result = subprocess.run(
             [
@@ -712,9 +883,11 @@ def main():
         for address, _, name in (row.split() for row in output.splitlines())
         if name.startswith("prefix_")
     }
+    if args.case == "first-rmw":
+        check_first_rmw_elf(args.nm, args.elf, symbols)
     opener = gzip.open if trace.suffix == ".gz" else open
     with opener(trace, "rt") as stream:
-        if args.case in ("retire", "load", "load-squash"):
+        if args.case != "squash":
             config = configparser.ConfigParser(interpolation=None)
             config.read(trace.parent / "config.ini")
             cpu = config["system.cpu"]
