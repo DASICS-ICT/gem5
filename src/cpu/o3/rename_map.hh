@@ -266,6 +266,9 @@ class UnifiedRenameMap
     }
 
 #if USE_DASICS
+    /** Bind a held, unpinned integer register to the probe's destination. */
+    RenameInfo borrowIntReg(const RegId &reg, PhysRegIdPtr held);
+
     /** Bind an unreadable scalar source to the same raw zero used for x0. */
     PhysRegIdPtr
     lookupSource(const RegId &arch_reg) const

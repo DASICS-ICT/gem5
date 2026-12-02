@@ -162,6 +162,10 @@ class DynInst : public ExecContext, public RefCounted
     // ISA access-check result, separate from the final instruction fault.
     // Retain it while translation or a retry reuses the same memory request.
     Fault memAccessFault = NoFault;
+
+    // The borrower must not overwrite its borrowed register while the
+    // older SAVE still needs it. The probe only releases it on squash.
+    bool waitingForDasicsSave = false;
 #endif // USE_DASICS
 
     /** InstRecord that tracks this instructions. */
@@ -214,8 +218,11 @@ class DynInst : public ExecContext, public RefCounted
         ReqMade,
         MemOpDone,
         HtmFromTransaction,
-        NoCapableFU,           /// Processor does not have capability to
-                               /// execute the instruction
+        NoCapableFU, /// Processor does not have capability to
+                     /// execute the instruction
+#if USE_DASICS
+        DasicsSave, /// Rename-generated save of protected s0
+#endif
         MaxFlags
     };
 
@@ -592,6 +599,18 @@ class DynInst : public ExecContext, public RefCounted
     bool isMemRef()       const { return staticInst->isMemRef(); }
     bool isLoad()         const { return staticInst->isLoad(); }
     bool isStore()        const { return staticInst->isStore(); }
+#if USE_DASICS
+    bool
+    isDasicsSave() const
+    {
+        return instFlags[DasicsSave];
+    }
+    void
+    setDasicsSave()
+    {
+        instFlags.set(DasicsSave);
+    }
+#endif
     bool isAtomic()       const { return staticInst->isAtomic(); }
     bool isStoreConditional() const
     { return staticInst->isStoreConditional(); }

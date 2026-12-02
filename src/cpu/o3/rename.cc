@@ -41,6 +41,7 @@
 
 #include "cpu/o3/rename.hh"
 
+#include <algorithm>
 #include <list>
 
 #include "base/bitfield.hh"
@@ -82,7 +83,11 @@ std::string Rename::RenameStats::statusDefinitions[ThreadStatusMax] = {
 // clang-format on
 
 Rename::Rename(CPU *_cpu, const BaseO3CPUParams &params)
-    : cpu(_cpu),
+    :
+#if USE_DASICS
+      dasicsSaveProbe(params.dasicsSaveProbe),
+#endif
+      cpu(_cpu),
       iewToRenameDelay(params.iewToRenameDelay),
       decodeToRenameDelay(params.decodeToRenameDelay),
       commitToRenameDelay(params.commitToRenameDelay),
@@ -90,6 +95,10 @@ Rename::Rename(CPU *_cpu, const BaseO3CPUParams &params)
       numThreads(params.numThreads),
       stats(_cpu)
 {
+#if USE_DASICS
+    fatal_if(dasicsSaveProbe && numThreads != 1,
+             "The DASICS SAVE probe requires a single hardware thread");
+#endif
     if (renameWidth > MaxWidth)
         fatal("renameWidth (%d) is larger than compiled limit (%d),\n"
              "\tincrease MaxWidth in src/cpu/o3/limits.hh\n",
@@ -436,6 +445,18 @@ Rename::squash(const InstSeqNum &squash_seq_num, ThreadID tid)
     skidBuffer[tid].clear();
 
     doSquash(squash_seq_num, tid);
+#if USE_DASICS
+    if (saveProbe.owner > squash_seq_num) {
+        panic_if(squash_seq_num == saveProbe.owner - 1,
+                 "The DASICS SAVE probe requires a squash older than SAVE");
+        DPRINTF(O3RegPressure,
+                "PRF save-cancel tid=%u sn=%llu owner=%llu phys=%u "
+                "gen=%llu boundary=%llu\n",
+                tid, saveProbe.owner - 1, saveProbe.owner,
+                saveProbe.phys->index(), saveProbe.generation, squash_seq_num);
+        saveProbe.owner = 0;
+    }
+#endif
 }
 
 void
@@ -632,7 +653,8 @@ Rename::renameInsts(ThreadID tid)
 
     int renamed_insts = 0;
 
-    while (insts_available > 0 &&  toIEWIndex < renameWidth) {
+    while (insts_available > 0 && toIEWIndex < renameWidth &&
+           renamed_insts < min_free_entries) {
         DPRINTF(Rename, "[tid:%i] Sending instructions to IEW.\n", tid);
 
         assert(!insts_to_rename.empty());
@@ -694,7 +716,13 @@ Rename::renameInsts(ThreadID tid)
 
         // Check here to make sure there are enough destination registers
         // to rename to.  Otherwise block.
-        if (!renameMap[tid]->canRename(inst)) {
+#if USE_DASICS
+        const bool reserved =
+            saveProbe.owner && saveProbe.owner == inst->seqNum;
+#else
+        constexpr bool reserved = false;
+#endif
+        if (!reserved && !renameMap[tid]->canRename(inst)) {
             if (TRACING_ON && debug::O3RegPressure) {
                 const auto need = inst->numDestRegs(IntRegClass);
                 const auto free = renameMap[tid]->numFreeEntries(IntRegClass);
@@ -706,6 +734,30 @@ Rename::renameInsts(ThreadID tid)
                             need, free);
                 }
             }
+#if USE_DASICS
+            if (dasicsSaveProbe && canBorrowForSave(inst, tid)) {
+                insts_to_rename.push_front(inst);
+                if (calcFreeSQEntries(tid) <= 0) {
+                    incrFullStat(SQ);
+                    break;
+                }
+                const auto save = cpu->makeDasicsSave(inst, saveProbe.phys);
+                save->markSrcRegReady(0);
+                saveProbe.owner = inst->seqNum;
+                DPRINTF(O3RegPressure,
+                        "PRF save-inject tid=%u sn=%llu owner=%llu pc=0x%x "
+                        "phys=%u gen=%llu need=%u free=%u\n",
+                        tid, save->seqNum, inst->seqNum,
+                        inst->pcState().instAddr(), saveProbe.phys->index(),
+                        saveProbe.generation, inst->numDestRegs(IntRegClass),
+                        renameMap[tid]->numFreeEntries(IntRegClass));
+                sendToIEW(save, tid);
+                ++renamed_insts;
+                // Only SAVE consumed an output credit. The same owner remains
+                // first in program order for this or the next rename cycle.
+                continue;
+            }
+#endif
             DPRINTF(Rename,
                     "Blocking due to "
                     " lack of free physical registers to rename to.\n");
@@ -764,30 +816,14 @@ Rename::renameInsts(ThreadID tid)
 
 #if USE_DASICS
         handleDasicsRename(inst, tid);
+        inst->waitingForDasicsSave = reserved;
 #endif
         renameSrcRegs(inst, inst->threadNumber);
 
         renameDestRegs(inst, inst->threadNumber);
 
-        if (inst->isAtomic() || inst->isStore()) {
-            storesInProgress[tid]++;
-        } else if (inst->isLoad()) {
-            loadsInProgress[tid]++;
-        }
-
+        sendToIEW(inst, tid);
         ++renamed_insts;
-        // Notify potential listeners that source and destination registers for
-        // this instruction have been renamed.
-        ppRename->notify(inst);
-
-        inst->renameEndTick = curTick() - inst->fetchTick;
-
-        // Put instruction in rename queue.
-        toIEW->insts[toIEWIndex] = inst;
-        ++(toIEW->size);
-
-        // Increment which instruction we're on.
-        ++toIEWIndex;
 
         // Decrement how many instructions are available.
         --insts_available;
@@ -811,6 +847,20 @@ Rename::renameInsts(ThreadID tid)
         block(tid);
         toDecode->renameUnblock[tid] = false;
     }
+}
+
+void
+Rename::sendToIEW(const DynInstPtr &inst, ThreadID tid)
+{
+    if (inst->isAtomic() || inst->isStore()) {
+        ++storesInProgress[tid];
+    } else if (inst->isLoad()) {
+        ++loadsInProgress[tid];
+    }
+    ppRename->notify(inst);
+    inst->renameEndTick = curTick() - inst->fetchTick;
+    toIEW->insts[toIEWIndex++] = inst;
+    ++toIEW->size;
 }
 
 void
@@ -970,7 +1020,8 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
 
         ++stats.undoneMaps;
 #if USE_DASICS
-        if (hb_it->renameKind != RenameKind::Normal) {
+        const bool borrowed = hb_it->renameKind == RenameKind::Borrow;
+        if (hb_it->renameKind != RenameKind::Normal && !borrowed) {
             auto &state = restoreState[tid];
             auto &map = *renameMap[tid];
             assert(map.lookup(hb_it->archReg) == hb_it->newPhysReg);
@@ -1015,7 +1066,24 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
             // executing instructions in IEW at this moment. To avoid
             // ownership hazard in SMT CPU, we delay the freelist update
             // until they are indeed squashed in the commit stage.
-            freeingInProgress[tid].push_back(hb_it->newPhysReg);
+#if USE_DASICS
+            if (borrowed) {
+                assert(hb_it->newPhysReg == saveProbe.phys &&
+                       hb_it->instSeqNum == saveProbe.owner &&
+                       saveProbe.held && saveProbe.phys->isReclaimBlocked());
+                hb_it->newPhysReg->setNumPinnedWritesToComplete(0);
+                DPRINTF(O3RegPressure,
+                        "PRF borrow-undo tid=%u sn=%llu arch=%u phys=%u "
+                        "restored=%u gen=%llu free=%u\n",
+                        tid, hb_it->instSeqNum, hb_it->archReg.index(),
+                        hb_it->newPhysReg->index(),
+                        hb_it->prevPhysReg->index(), saveProbe.generation,
+                        renameMap[tid]->numFreeEntries(IntRegClass));
+            } else
+#endif
+            {
+                freeingInProgress[tid].push_back(hb_it->newPhysReg);
+            }
         }
 
         // mark the speculative register as ready in the scoreboard as
@@ -1072,6 +1140,8 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
 
         ++stats.committedMaps;
 #if USE_DASICS
+        panic_if(entry.renameKind == RenameKind::Borrow,
+                 "A DASICS SAVE probe borrower reached retirement");
         if (entry.renameKind == RenameKind::Clear) {
             // The hidden physical register is still the current mapping.
             continue;
@@ -1079,6 +1149,10 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
         if (entry.renameKind == RenameKind::Proreg) {
             assert(entry.newPhysReg == prev_reg);
             prev_reg->setReclaimBlocked(true);
+            if (dasicsSaveProbe && isProbeS0(entry.archReg)) {
+                assert(!saveProbe.owner);
+                saveProbe = {prev_reg, entry.instSeqNum, 0, false};
+            }
             if (TRACING_ON && debug::O3RegPressure &&
                 prev_reg->is(IntRegClass)) {
                 DPRINTF(O3RegPressure,
@@ -1092,6 +1166,10 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
         if (entry.renameKind == RenameKind::Leave) {
             // The restored register remains mapped after its protection ends.
             entry.newPhysReg->setReclaimBlocked(false);
+            if (dasicsSaveProbe && isProbeS0(entry.archReg)) {
+                assert(!saveProbe.owner && saveProbe.phys == entry.newPhysReg);
+                saveProbe = {};
+            }
             if (TRACING_ON && debug::O3RegPressure &&
                 entry.newPhysReg->is(IntRegClass)) {
                 DPRINTF(O3RegPressure,
@@ -1107,6 +1185,11 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
         if (prev_reg->isReclaimBlocked()) {
             // Count only ordinary overwrites that would have freed this
             // physical register without the outstanding protection.
+            if (dasicsSaveProbe && mapping_changed &&
+                entry.renameKind == RenameKind::Normal &&
+                isProbeS0(entry.archReg) && prev_reg == saveProbe.phys) {
+                saveProbe.held = true;
+            }
             if (TRACING_ON && debug::O3RegPressure && mapping_changed &&
                 entry.renameKind == RenameKind::Normal &&
                 prev_reg->is(IntRegClass)) {
@@ -1132,6 +1215,43 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
 }
 
 #if USE_DASICS
+bool
+Rename::canBorrowForSave(const DynInstPtr &inst, ThreadID tid) const
+{
+    const auto &map = *renameMap[tid];
+    if (!saveProbe.held || saveProbe.owner ||
+        !saveProbe.phys->isReclaimBlocked() || inst->numDestRegs() != 1 ||
+        inst->numDestRegs(IntRegClass) != 1 ||
+        map.numFreeEntries(IntRegClass) != 0 || inst->opClass() != IntAluOp ||
+        inst->isControl() || inst->isSerializeBefore() ||
+        inst->isSerializeAfter() || inst->isNonSpeculative() ||
+        inst->isMicroop() || inst->getFault() != NoFault) {
+        return false;
+    }
+
+    const auto &isa = *inst->tcBase()->getIsaPtr();
+    const auto dest = inst->destRegIdx(0).flatten(isa);
+    const auto s0 = (*isa.regClasses().at(IntRegClass))[ProbeS0];
+    if (!dest.is(IntRegClass) || inst->destRegIdx(0).getNumPinnedWrites() ||
+        map.lookup(dest)->getNumPinnedWrites() ||
+        map.lookup(dest) == saveProbe.phys ||
+        map.lookup(s0) == saveProbe.phys ||
+        restoreState[tid].readableSavedIntMapping(s0) != saveProbe.phys ||
+        saveProbe.phys->isPinned() ||
+        saveProbe.phys->getNumPinnedWritesToComplete() != 0 ||
+        !scoreboard->getReg(saveProbe.phys)) {
+        return false;
+    }
+
+    // A speculative LEAVE followed by another PROREG may save the same P
+    // under a different generation. Only the retired generation can lend it.
+    const auto &history = historyBuffer[tid];
+    return std::none_of(history.begin(), history.end(), [](const auto &entry) {
+        return entry.renameKind == RenameKind::Proreg &&
+               isProbeS0(entry.archReg);
+    });
+}
+
 void
 Rename::handleDasicsRename(const DynInstPtr &inst, ThreadID tid)
 {
@@ -1312,7 +1432,14 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         RegId flat_dest_regid = dest_reg.flatten(*isa);
         flat_dest_regid.setNumPinnedWrites(dest_reg.getNumPinnedWrites());
 
+#if USE_DASICS
+        const bool borrowed = inst->waitingForDasicsSave;
+        const auto rename_result =
+            borrowed ? map->borrowIntReg(flat_dest_regid, saveProbe.phys)
+                     : map->rename(flat_dest_regid);
+#else
         const auto rename_result = map->rename(flat_dest_regid);
+#endif
 
         inst->flattenedDestIdx(dest_idx, flat_dest_regid);
 
@@ -1328,6 +1455,19 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         // Record the rename information so that a history can be kept.
         historyBuffer[tid].emplace_front(inst->seqNum, flat_dest_regid,
                                          rename_result);
+#if USE_DASICS
+        if (borrowed) {
+            historyBuffer[tid].front().renameKind = RenameKind::Borrow;
+            DPRINTF(O3RegPressure,
+                    "PRF borrow tid=%u sn=%llu pc=0x%x arch=%u old=%u "
+                    "new=%u gen=%llu free=%u\n",
+                    tid, inst->seqNum, inst->pcState().instAddr(),
+                    flat_dest_regid.index(),
+                    rename_result.prevPhysReg->index(),
+                    rename_result.newPhysReg->index(), saveProbe.generation,
+                    map->numFreeEntries(IntRegClass));
+        }
+#endif
 
         DPRINTF(Rename, "[tid:%i] [sn:%llu] "
                 "Adding instruction to history buffer (size=%i).\n",

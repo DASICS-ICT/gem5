@@ -50,6 +50,7 @@
 
 #include "arch/generic/pcstate.hh"
 #include "base/statistics.hh"
+#include "config/use_dasics.hh"
 #include "cpu/activity.hh"
 #include "cpu/base.hh"
 #include "cpu/o3/bac.hh"
@@ -280,8 +281,14 @@ class CPU : public BaseCPU
 
     void verifyMemoryMode() const override;
 
-    /** Get the current instruction sequence number, and increment it. */
-    InstSeqNum getAndIncrementInstSeq() { return globalSeqNum++; }
+    /** Allocate a sequence number for a fetched dynamic instruction. */
+    InstSeqNum
+    getAndIncrementInstSeq()
+    {
+        const InstSeqNum seq = globalSeqNum;
+        globalSeqNum += FetchSeqStride;
+        return seq;
+    }
 
     /** Get the current fetch target sequence number, and increment it. */
     InstSeqNum
@@ -356,6 +363,12 @@ class CPU : public BaseCPU
      *  instructions.  Used when new instructions are fetched.
      */
     ListIt addInst(const DynInstPtr &inst);
+
+#if USE_DASICS
+    /** Insert a SAVE immediately before its borrower in global age order. */
+    DynInstPtr makeDasicsSave(const DynInstPtr &borrower,
+                              PhysRegIdPtr old_phys);
+#endif
 
     /** Function to tell the CPU that an instruction has completed. */
     void instDone(ThreadID tid, const DynInstPtr &inst);
@@ -540,7 +553,10 @@ class CPU : public BaseCPU
         return thread[tid]->getTC();
     }
 
-    /** The global sequence number counter. */
+    /** DASICS reserves the preceding odd number for a Rename micro-op. */
+    static constexpr InstSeqNum FetchSeqStride = USE_DASICS ? 2 : 1;
+
+    /** The next sequence number to allocate at Fetch. */
     InstSeqNum globalSeqNum;
 
     /** The global FT sequence number counter. */

@@ -106,6 +106,10 @@ class BaseO3CPU(BaseCPU):
     commitToRenameDelay = Param.Cycles(1, "Commit to rename delay")
     decodeToRenameDelay = Param.Cycles(1, "Decode to rename delay")
     renameWidth = Param.Unsigned(8, "Rename width")
+    if buildEnv.get("USE_DASICS", False):
+        dasicsSaveProbe = Param.Bool(
+            False, "Enable the wrong-path DASICS s0 SAVE and borrower probe"
+        )
 
     commitToIEWDelay = Param.Cycles(
         1, "Commit to Issue/Execute/Writeback delay"

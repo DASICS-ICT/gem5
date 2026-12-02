@@ -63,6 +63,7 @@
 #include "cpu/reg_class.hh"
 #include "cpu/timebuf.hh"
 #include "debug/IQ.hh"
+#include "debug/O3RegPressure.hh"
 #include "enums/OpClass.hh"
 #include "enums/SMTQueuePolicy.hh"
 #include "params/BaseO3CPU.hh"
@@ -775,6 +776,15 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
     // register(s).
     addToProducers(new_inst);
 
+#if USE_DASICS
+    if (new_inst->waitingForDasicsSave) {
+        DPRINTF(O3RegPressure,
+                "PRF borrow-wait tid=%u owner=%llu "
+                "operands_ready=%u\n",
+                new_inst->threadNumber, new_inst->seqNum,
+                new_inst->readyToIssue());
+    }
+#endif
     if (new_inst->isMemRef()) {
         memDepUnit[new_inst->threadNumber].insert(new_inst);
     } else {
@@ -1543,6 +1553,12 @@ InstructionQueue::doSquash(ThreadID tid)
             }
             assert(dependGraph.empty(dest_reg->flatIndex()));
             dependGraph.clearInst(dest_reg->flatIndex());
+#if USE_DASICS
+            // A squashed borrower never overwrote the already-ready value.
+            if (squashed_inst->waitingForDasicsSave) {
+                regScoreboard[dest_reg->flatIndex()] = true;
+            }
+#endif
         }
         instList[tid].erase(squash_it--);
         ++iqStats.squashedInstsExamined;
@@ -1641,6 +1657,13 @@ InstructionQueue::addToProducers(const DynInstPtr &new_inst)
 void
 InstructionQueue::addIfReady(const DynInstPtr &inst)
 {
+#if USE_DASICS
+    // The isolated probe only exercises rollback before the SAVE retires.
+    // A ready source must not release the borrower to overwrite its target.
+    if (inst->waitingForDasicsSave) {
+        return;
+    }
+#endif
     // If the instruction now has all of its source registers
     // available, then add it to the list of ready instructions.
     if (inst->readyToIssue()) {

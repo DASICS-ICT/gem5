@@ -32,6 +32,13 @@
 #include <sstream>
 #include <string>
 
+#if USE_DASICS
+#include "arch/generic/memhelpers.hh"
+#include "arch/riscv/Dasics.hh"
+#include "arch/riscv/mmu.hh"
+#include "arch/riscv/regs/int.hh"
+
+#endif
 #include "arch/riscv/insts/static_inst.hh"
 #include "arch/riscv/utility.hh"
 #include "cpu/static_inst.hh"
@@ -41,6 +48,85 @@ namespace gem5
 
 namespace RiscvISA
 {
+
+#if USE_DASICS
+namespace
+{
+
+class DasicsSave final : public MemInst
+{
+  private:
+    RegId srcRegs[1] = {int_reg::S0};
+    // First saved GPR in the RV64 trusted context, after ra/sp/gp/tp/fcsr.
+    static constexpr Addr S0Offset = 40;
+
+  public:
+    DasicsSave() : MemInst("dasics_save_s0", 0, MemWriteOp)
+    {
+        setRegIdxArrays(reinterpret_cast<RegIdArrayPtr>(&DasicsSave::srcRegs),
+                        nullptr);
+        _numSrcRegs = 1;
+        flags[IsInteger] = true;
+        flags[IsStore] = true;
+        flags[IsMicroop] = true;
+        memAccessFlags = MMU::DoubleWordAlign;
+    }
+
+    Fault
+    initiateAcc(ExecContext *xc, trace::InstRecord *trace_data) const override
+    {
+        // Only Rename can construct this operation. Neither operand of a
+        // guest store can select its address or its saved physical source.
+        const Addr addr =
+            xc->readMiscReg(MISCREG_DASICS_CONTEXT_BASE) + S0Offset;
+        auto *isa = static_cast<ISA *>(xc->tcBase()->getIsaPtr());
+        Fault fault = dasicsMemAccessCheck(xc, addr, sizeof(uint64_t), true,
+                                           isa->getDasicsVAddrBits());
+        if (fault != NoFault) {
+            return fault;
+        }
+
+        const uint64_t data = xc->getRegOperand(this, 0);
+        return writeMemTimingLE(xc, trace_data, data, addr, memAccessFlags,
+                                nullptr);
+    }
+
+    Fault
+    completeAcc(PacketPtr, ExecContext *, trace::InstRecord *) const override
+    {
+        return NoFault;
+    }
+
+    Fault
+    execute(ExecContext *, trace::InstRecord *) const override
+    {
+        panic("DASICS SAVE requires the O3 store queue");
+    }
+
+    // The guest instruction at this PC still follows the internal store.
+    void
+    advancePC(PCStateBase &) const override
+    {}
+    void
+    advancePC(ThreadContext *) const override
+    {}
+
+    std::string
+    generateDisassembly(Addr, const loader::SymbolTable *) const override
+    {
+        return mnemonic;
+    }
+};
+
+} // anonymous namespace
+
+const StaticInstPtr &
+dasicsSaveInst()
+{
+    static const StaticInstPtr inst = new DasicsSave;
+    return inst;
+}
+#endif
 
 std::string
 Load::generateDisassembly(Addr pc, const loader::SymbolTable *symtab) const

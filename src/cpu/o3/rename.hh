@@ -219,8 +219,12 @@ class Rename
      * instructions.
      */
     void renameInsts(ThreadID tid);
+    /** Send one renamed operation through the normal IEW/ROB output. */
+    void sendToIEW(const DynInstPtr &inst, ThreadID tid);
 
 #if USE_DASICS
+    /** Check the committed hold and the current speculative recovery slot. */
+    bool canBorrowForSave(const DynInstPtr &inst, ThreadID tid) const;
     /** Check DASICS permissions and apply the authorized rename operation. */
     void handleDasicsRename(const DynInstPtr &inst, ThreadID tid);
     /** Apply a trusted protect or clear request to this thread's mappings. */
@@ -314,6 +318,7 @@ class Rename
     enum class RenameKind : uint8_t
     {
         Normal,
+        Borrow,
         Proreg,
         Clear,
         Leave
@@ -428,6 +433,16 @@ class Rename
         Slots<FloatRegClass, 0> floatSlots;
 
       public:
+        PhysRegIdPtr
+        readableSavedIntMapping(const RegId &reg) const
+        {
+            const auto slot = intSlots.slotIndex(reg);
+            if (!intSlots.valid.test(slot) || intSlots.savedUnreadable[slot]) {
+                return nullptr;
+            }
+            return intSlots.mappings[slot];
+        }
+
         bool
         hasValid(RegClassType cls) const
         {
@@ -468,6 +483,25 @@ class Rename
     };
 
     RestoreState restoreState[MaxThreads];
+
+    static constexpr RegIndex ProbeS0 = 8;
+    static bool
+    isProbeS0(const RegId &reg)
+    {
+        return reg.is(IntRegClass) && reg.index() == ProbeS0;
+    }
+
+    // The single-thread probe borrows only after a committed overwrite
+    // retained this generation's saved s0. The owner reserves it across
+    // output stalls until squash removes the SAVE/owner pair.
+    struct SaveProbe
+    {
+        PhysRegIdPtr phys = nullptr;
+        InstSeqNum generation = 0;
+        InstSeqNum owner = 0;
+        bool held = false;
+    } saveProbe;
+    const bool dasicsSaveProbe;
 #endif
 
     /** Pointer to CPU. */

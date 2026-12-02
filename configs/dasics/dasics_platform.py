@@ -423,7 +423,12 @@ def _print_config(profile):
         raise RuntimeError(f"Missing generated configuration: {config_path}")
     cpu = config["system.cpu"]
     for name, expected in profile["cpu"].items():
-        if cpu[name] != str(expected):
+        expected_text = (
+            str(expected).lower()
+            if isinstance(expected, bool)
+            else str(expected)
+        )
+        if cpu[name] != expected_text:
             raise RuntimeError(f"{name}: expected {expected}, got {cpu[name]}")
 
     period = int(config[cpu["clk_domain"]]["clock"].split()[0])

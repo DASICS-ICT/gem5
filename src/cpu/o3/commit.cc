@@ -1123,6 +1123,12 @@ bool
 Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
 {
     assert(head_inst);
+#if USE_DASICS
+    fatal_if(head_inst->isDasicsSave(),
+             "DASICS SAVE probe reached retirement; only squash is supported "
+             "(tid=%u, sn=%llu)",
+             head_inst->threadNumber, head_inst->seqNum);
+#endif
 
     ThreadID tid = head_inst->threadNumber;
 

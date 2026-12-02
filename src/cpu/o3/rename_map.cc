@@ -118,6 +118,23 @@ SimpleRenameMap::rename(const RegId& arch_reg)
 
 /**** UnifiedRenameMap methods ****/
 
+#if USE_DASICS
+UnifiedRenameMap::RenameInfo
+UnifiedRenameMap::borrowIntReg(const RegId &reg, PhysRegIdPtr held)
+{
+    assert(reg.is(IntRegClass) && reg.getNumPinnedWrites() == 0);
+    assert(held->isReclaimBlocked() && !held->isPinned());
+    assert(held->getNumPinnedWritesToComplete() == 0);
+    RenameInfo result{held, lookup(reg), isRegUnreadable(reg)};
+    assert(result.prevPhysReg != held &&
+           result.prevPhysReg->getNumPinnedWrites() == 0);
+    setEntry(reg, held);
+    setRegUnreadable(reg, false);
+    held->setNumPinnedWritesToComplete(1);
+    return result;
+}
+#endif
+
 void
 UnifiedRenameMap::init(const BaseISA::RegClasses &regClasses,
         PhysRegFile *_regFile, UnifiedFreeList *freeList)

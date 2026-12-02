@@ -33,6 +33,7 @@
 #include <string>
 
 #include "arch/riscv/insts/static_inst.hh"
+#include "config/use_dasics.hh"
 #include "cpu/exec_context.hh"
 #include "cpu/static_inst.hh"
 
@@ -70,6 +71,11 @@ class Store : public MemInst
     std::string generateDisassembly(
         Addr pc, const loader::SymbolTable *symtab) const override;
 };
+
+#if USE_DASICS
+/** Internal O3 timing store for the trusted context's s0 slot. */
+const StaticInstPtr &dasicsSaveInst();
+#endif
 
 } // namespace RiscvISA
 } // namespace gem5

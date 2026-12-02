@@ -64,6 +64,7 @@
 #include "mem/packet.hh"
 #include "mem/port.hh"
 #include "mem/request.hh"
+#include "sim/byteswap.hh"
 #include "sim/cur_tick.hh"
 #include "sim/eventq.hh"
 #include "sim/faults.hh"
@@ -1739,6 +1740,18 @@ LSQUnit::write(LSQRequest *request, uint8_t *data, ssize_t store_idx)
         !request->req()->isCacheMaintenance() &&
         !request->req()->isAtomic())
         memcpy(storeQueue[store_idx].data(), data, size);
+
+#if USE_DASICS
+    const auto &store = storeQueue[store_idx].instruction();
+    if (TRACING_ON && debug::O3RegPressure && store->isDasicsSave()) {
+        uint64_t word;
+        assert(size == sizeof(word));
+        memcpy(&word, storeQueue[store_idx].data(), sizeof(word));
+        DPRINTF(O3RegPressure, "PRF save-sq tid=%u sn=%llu va=%#x data=%#x\n",
+                store->threadNumber, store->seqNum, request->req()->getVaddr(),
+                letoh(word));
+    }
+#endif
 
     // This function only writes the data to the store queue, so no fault
     // can happen here.

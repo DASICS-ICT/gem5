@@ -43,6 +43,10 @@
 
 #include "cpu/o3/cpu.hh"
 
+#if USE_DASICS
+#include "arch/riscv/insts/mem.hh"
+
+#endif
 #include "cpu/activity.hh"
 #include "cpu/checker/cpu.hh"
 #include "cpu/checker/thread_context.hh"
@@ -111,7 +115,7 @@ CPU::CPU(const BaseO3CPUParams &params)
       activityRec(name(), NumStages,
                   params.backComSize + params.forwardComSize, params.activity),
 
-      globalSeqNum(1),
+      globalSeqNum(FetchSeqStride),
       globalFTSeqNum(1),
       system(params.system),
       lastRunningCycle(curCycle()),
@@ -1155,6 +1159,29 @@ CPU::addInst(const DynInstPtr &inst)
 
     return --(instList.end());
 }
+
+#if USE_DASICS
+DynInstPtr
+CPU::makeDasicsSave(const DynInstPtr &borrower, PhysRegIdPtr old_phys)
+{
+    assert(borrower->seqNum >= FetchSeqStride &&
+           borrower->seqNum % FetchSeqStride == 0);
+    assert(old_phys && old_phys->is(IntRegClass));
+    const StaticInstPtr &op = RiscvISA::dasicsSaveInst();
+    DynInst::Arrays arrays;
+    arrays.numSrcs = op->numSrcRegs();
+    arrays.numDests = op->numDestRegs();
+    const auto &pc = borrower->pcState();
+    DynInstPtr save = new (arrays)
+        DynInst(arrays, op, nullptr, pc, pc, borrower->seqNum - 1, this);
+    save->setTid(borrower->threadNumber);
+    save->setThreadState(borrower->thread);
+    save->setDasicsSave();
+    save->renamedSrcIdx(0, old_phys);
+    save->setInstListIt(instList.insert(borrower->getInstListIt(), save));
+    return save;
+}
+#endif
 
 void
 CPU::instDone(ThreadID tid, const DynInstPtr &inst)
