@@ -170,6 +170,12 @@ class CPU : public BaseCPU
     /** Check if a system is in a drained state. */
     bool isCpuDrained() const;
 
+#if USE_DASICS
+    /** Claim the owner's reserved sequence number and insert its prefix. */
+    DynInstPtr makeDasicsPrefix(const DynInstPtr &owner,
+                                const StaticInstPtr &op);
+#endif
+
   public:
     /** Constructs a CPU with the given parameters. */
     CPU(const BaseO3CPUParams &params);
@@ -368,6 +374,8 @@ class CPU : public BaseCPU
     /** Insert a SAVE immediately before its borrower in global age order. */
     DynInstPtr makeDasicsSave(const DynInstPtr &borrower,
                               PhysRegIdPtr old_phys);
+    /** Insert a LOAD immediately before the instruction that needs s0. */
+    DynInstPtr makeDasicsLoad(const DynInstPtr &owner, Addr slot_addr);
 #endif
 
     /** Function to tell the CPU that an instruction has completed. */

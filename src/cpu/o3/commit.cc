@@ -1036,6 +1036,19 @@ Commit::commitInsts()
                             head_inst->seqNum, head_inst->seqNum + 1);
                     continue;
                 }
+                if (head_inst->isDasicsLoad()) {
+                    // The reloaded mapping retires normally. Execution of
+                    // the guest instruction at this PC is still pending.
+                    lastCommitedSeqNum[tid] = head_inst->seqNum;
+                    DPRINTF(O3RegPressure,
+                            "PRF load-retire tid=%u sn=%llu owner=%llu "
+                            "arch=%u phys=%u addr=%#x\n",
+                            tid, head_inst->seqNum, head_inst->seqNum + 1,
+                            head_inst->flattenedDestIdx(0).index(),
+                            head_inst->renamedDestIdx(0)->index(),
+                            head_inst->effAddr);
+                    continue;
+                }
 #endif
                 if (tid == 0)
                     canHandleInterrupts = !head_inst->isDelayedCommit();
@@ -1292,7 +1305,8 @@ Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
         const auto &arch_reg = head_inst->flattenedDestIdx(i);
         const auto phys_reg = head_inst->renamedDestIdx(i);
 #if USE_DASICS
-        if (renameMap[tid]->isContextSlot(arch_reg)) {
+        if (!head_inst->isDasicsLoad() &&
+            renameMap[tid]->isContextSlot(arch_reg)) {
             DPRINTF(O3RegPressure,
                     "PRF slot-overwrite tid=%u sn=%llu arch=%u new=%u\n", tid,
                     head_inst->seqNum, arch_reg.index(), phys_reg->index());

@@ -1162,24 +1162,41 @@ CPU::addInst(const DynInstPtr &inst)
 
 #if USE_DASICS
 DynInstPtr
-CPU::makeDasicsSave(const DynInstPtr &borrower, PhysRegIdPtr old_phys)
+CPU::makeDasicsPrefix(const DynInstPtr &owner, const StaticInstPtr &op)
 {
-    assert(borrower->seqNum >= FetchSeqStride &&
-           borrower->seqNum % FetchSeqStride == 0);
-    assert(old_phys && old_phys->is(IntRegClass));
-    const StaticInstPtr &op = RiscvISA::dasicsSaveInst();
+    assert(!owner->hasDasicsPrefix && owner->seqNum >= FetchSeqStride &&
+           owner->seqNum % FetchSeqStride == 0);
     DynInst::Arrays arrays;
     arrays.numSrcs = op->numSrcRegs();
     arrays.numDests = op->numDestRegs();
-    const auto &pc = borrower->pcState();
-    DynInstPtr save = new (arrays)
-        DynInst(arrays, op, nullptr, pc, pc, borrower->seqNum - 1, this);
-    save->setTid(borrower->threadNumber);
-    save->setThreadState(borrower->thread);
+    const auto &pc = owner->pcState();
+    DynInstPtr prefix = new (arrays)
+        DynInst(arrays, op, nullptr, pc, pc, owner->seqNum - 1, this);
+    prefix->setTid(owner->threadNumber);
+    prefix->setThreadState(owner->thread);
+    prefix->setInstListIt(instList.insert(owner->getInstListIt(), prefix));
+    owner->hasDasicsPrefix = true;
+    return prefix;
+}
+
+DynInstPtr
+CPU::makeDasicsSave(const DynInstPtr &borrower, PhysRegIdPtr old_phys)
+{
+    assert(old_phys && old_phys->is(IntRegClass));
+    DynInstPtr save = makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst());
     save->setDasicsSave();
     save->renamedSrcIdx(0, old_phys);
-    save->setInstListIt(instList.insert(borrower->getInstListIt(), save));
     return save;
+}
+
+DynInstPtr
+CPU::makeDasicsLoad(const DynInstPtr &owner, Addr slot_addr)
+{
+    DynInstPtr load =
+        makeDasicsPrefix(owner, RiscvISA::dasicsLoadInst(slot_addr));
+    load->setDasicsLoad();
+    load->setCanIssue();
+    return load;
 }
 #endif
 

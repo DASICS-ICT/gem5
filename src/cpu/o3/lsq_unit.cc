@@ -62,6 +62,7 @@
 #include "debug/O3RegPressure.hh"
 #include "mem/htm.hh"
 #include "mem/packet.hh"
+#include "mem/packet_access.hh"
 #include "mem/port.hh"
 #include "mem/request.hh"
 #include "sim/byteswap.hh"
@@ -1189,6 +1190,16 @@ LSQUnit::writeback(const DynInstPtr &inst, PacketPtr pkt, const char *reason)
         if (inst->fault == NoFault) {
             // Complete access to copy data to proper place.
             inst->completeAcc(pkt);
+#if USE_DASICS
+            if (inst->isDasicsLoad() && inst->getFault() == NoFault) {
+                DPRINTF(O3RegPressure,
+                        "PRF load-result tid=%u sn=%llu "
+                        "phys=%u addr=%#x value=%#x\n",
+                        inst->threadNumber, inst->seqNum,
+                        inst->renamedDestIdx(0)->index(), inst->effAddr,
+                        pkt->getLE<uint64_t>());
+            }
+#endif
         } else {
             // If the instruction has an outstanding fault, we cannot complete
             // the access as this discards the current fault.

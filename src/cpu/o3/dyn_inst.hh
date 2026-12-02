@@ -167,6 +167,8 @@ class DynInst : public ExecContext, public RefCounted
     // Borrow identity survives the issue permission granted by SAVE.
     bool isDasicsSaveBorrower = false;
     bool waitingForDasicsSave = false;
+    // Each fetched instruction has one sequence number for a SAVE or LOAD.
+    bool hasDasicsPrefix = false;
 #endif // USE_DASICS
 
     /** InstRecord that tracks this instructions. */
@@ -223,6 +225,7 @@ class DynInst : public ExecContext, public RefCounted
                      /// execute the instruction
 #if USE_DASICS
         DasicsSave, /// Rename-generated save of protected s0
+        DasicsLoad, /// Rename-generated reload of s0 from its context slot
 #endif
         MaxFlags
     };
@@ -611,6 +614,16 @@ class DynInst : public ExecContext, public RefCounted
     setDasicsSave()
     {
         instFlags.set(DasicsSave);
+    }
+    bool
+    isDasicsLoad() const
+    {
+        return instFlags[DasicsLoad];
+    }
+    void
+    setDasicsLoad()
+    {
+        instFlags.set(DasicsLoad);
     }
 #endif
     bool isAtomic()       const { return staticInst->isAtomic(); }

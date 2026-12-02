@@ -37,6 +37,7 @@
 #include "arch/riscv/Dasics.hh"
 #include "arch/riscv/mmu.hh"
 #include "arch/riscv/regs/int.hh"
+#include "mem/packet_access.hh"
 
 #endif
 #include "arch/riscv/insts/static_inst.hh"
@@ -53,7 +54,40 @@ namespace RiscvISA
 namespace
 {
 
-class DasicsSave final : public MemInst
+class DasicsContextAccess : public MemInst
+{
+  protected:
+    DasicsContextAccess(const char *mnem, OpClass op_class)
+        : MemInst(mnem, 0, op_class)
+    {
+        flags[IsInteger] = true;
+        flags[IsMicroop] = true;
+        memAccessFlags = MMU::DoubleWordAlign;
+    }
+
+  public:
+    Fault
+    execute(ExecContext *, trace::InstRecord *) const override
+    {
+        panic("%s requires the O3 load/store queue", mnemonic);
+    }
+
+    // The guest instruction at this PC still follows the internal access.
+    void
+    advancePC(PCStateBase &) const override
+    {}
+    void
+    advancePC(ThreadContext *) const override
+    {}
+
+    std::string
+    generateDisassembly(Addr, const loader::SymbolTable *) const override
+    {
+        return mnemonic;
+    }
+};
+
+class DasicsSave final : public DasicsContextAccess
 {
   private:
     RegId srcRegs[1] = {int_reg::S0};
@@ -61,15 +95,12 @@ class DasicsSave final : public MemInst
     static constexpr Addr S0Offset = 40;
 
   public:
-    DasicsSave() : MemInst("dasics_save_s0", 0, MemWriteOp)
+    DasicsSave() : DasicsContextAccess("dasics_save_s0", MemWriteOp)
     {
         setRegIdxArrays(reinterpret_cast<RegIdArrayPtr>(&DasicsSave::srcRegs),
                         nullptr);
         _numSrcRegs = 1;
-        flags[IsInteger] = true;
         flags[IsStore] = true;
-        flags[IsMicroop] = true;
-        memAccessFlags = MMU::DoubleWordAlign;
     }
 
     Fault
@@ -96,25 +127,48 @@ class DasicsSave final : public MemInst
     {
         return NoFault;
     }
+};
 
-    Fault
-    execute(ExecContext *, trace::InstRecord *) const override
+class DasicsLoad final : public DasicsContextAccess
+{
+  private:
+    RegId destRegs[1] = {int_reg::S0};
+    // The rename map identifies the slot, including across translation retry.
+    const Addr slotAddr;
+
+  public:
+    explicit DasicsLoad(Addr slot_addr)
+        : DasicsContextAccess("dasics_load_s0", MemReadOp), slotAddr(slot_addr)
     {
-        panic("DASICS SAVE requires the O3 store queue");
+        setRegIdxArrays(
+            nullptr, reinterpret_cast<RegIdArrayPtr>(&DasicsLoad::destRegs));
+        _numDestRegs = 1;
+        _numTypedDestRegs[IntRegClass] = 1;
+        flags[IsLoad] = true;
     }
 
-    // The guest instruction at this PC still follows the internal store.
-    void
-    advancePC(PCStateBase &) const override
-    {}
-    void
-    advancePC(ThreadContext *) const override
-    {}
-
-    std::string
-    generateDisassembly(Addr, const loader::SymbolTable *) const override
+    Fault
+    initiateAcc(ExecContext *xc, trace::InstRecord *trace_data) const override
     {
-        return mnemonic;
+        auto *isa = static_cast<ISA *>(xc->tcBase()->getIsaPtr());
+        const Fault fault = xc->deferMemAccessFault(dasicsMemAccessCheck(
+            xc, slotAddr, sizeof(uint64_t), false, isa->getDasicsVAddrBits()));
+        if (fault != NoFault) {
+            return fault;
+        }
+
+        uint64_t data;
+        return initiateMemRead(xc, trace_data, slotAddr, data, memAccessFlags);
+    }
+
+    Fault
+    completeAcc(PacketPtr pkt, ExecContext *xc,
+                trace::InstRecord *trace_data) const override
+    {
+        uint64_t data;
+        getMemLE(pkt, data, trace_data);
+        xc->setRegOperand(this, 0, data);
+        return NoFault;
     }
 };
 
@@ -125,6 +179,12 @@ dasicsSaveInst()
 {
     static const StaticInstPtr inst = new DasicsSave;
     return inst;
+}
+
+StaticInstPtr
+dasicsLoadInst(Addr slot_addr)
+{
+    return new DasicsLoad(slot_addr);
 }
 #endif
 

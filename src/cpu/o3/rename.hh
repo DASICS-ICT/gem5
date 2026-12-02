@@ -45,6 +45,7 @@
 #include <bitset>
 #include <cstdint>
 #include <list>
+#include <optional>
 #include <utility>
 
 #include "base/bitfield.hh"
@@ -223,6 +224,9 @@ class Rename
     void sendToIEW(const DynInstPtr &inst, ThreadID tid);
 
 #if USE_DASICS
+    /** Saved address if an explicit source needs a readable s0 from memory. */
+    std::optional<Addr> dasicsLoadSlot(const DynInstPtr &inst,
+                                       ThreadID tid) const;
     /** Check the committed hold and the current speculative recovery slot. */
     bool canBorrowForSave(const DynInstPtr &inst, ThreadID tid) const;
     /** Transfer recovery to the context slot after this exact SAVE retires. */
@@ -320,6 +324,7 @@ class Rename
     enum class RenameKind : uint8_t
     {
         Normal,
+        Load,
         Borrow,
         Proreg,
         Clear,

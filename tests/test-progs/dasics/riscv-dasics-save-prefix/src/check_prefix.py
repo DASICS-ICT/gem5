@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Check a SAVE and its borrower in a single-hart O3 trace."""
+"""Check DASICS SAVE, borrower and reload behavior in a single-hart O3 trace."""
 
 import argparse
 import configparser
@@ -7,6 +7,7 @@ import gzip
 import re
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 
 
@@ -166,29 +167,38 @@ def check_trace(trace, symbols):
     )
 
 
-def check_retirement(trace, symbols):
-    def one(pattern):
-        matches = list(re.finditer(pattern, trace))
+class RetirementTrace:
+    def __init__(self, text, symbols):
+        self.text = text
+        self.symbols = symbols
+
+    def one(self, pattern):
+        matches = list(re.finditer(pattern, self.text))
         require(
             len(matches) == 1, f"Expected one {pattern}, saw {len(matches)}"
         )
         return matches[0]
 
-    def ordered(*events):
-        for left, right in zip(events, events[1:]):
-            require(
-                left.end() <= right.start(),
-                f"{left.group()} did not precede {right.group()}",
-            )
+    def pc(self, name):
+        return hex(self.symbols[f"prefix_{name}"])
 
-    def pc(name):
-        return hex(symbols[f"prefix_{name}"])
+    def retired(self, name, sn=r"(\d+)"):
+        return self.one(rf"PRF retire tid=0 sn={sn} pc={self.pc(name)}\b")
 
-    def retired(name, sn=r"(\d+)"):
-        return one(rf"PRF retire tid=0 sn={sn} pc={pc(name)}\b")
 
-    # Follow the caller's P into the borrower and the callee's distinct P to
-    # the free list. The static borrower is the final ALU before LEAVE.
+def ordered(*events):
+    for left, right in zip(events, events[1:]):
+        require(
+            left.end() <= right.start(),
+            f"{left.group()} did not precede {right.group()}",
+        )
+
+
+def check_retirement(trace, symbols, case):
+    events = RetirementTrace(trace, symbols)
+    one, pc, retired = events.one, events.pc, events.retired
+
+    # Follow the caller's P into the borrower and the callee's P to the FIFO.
     inject = one(
         rf"PRF save-inject tid=0 sn=(\d+) owner=(\d+) pc={pc('borrower')} "
         r"phys=(\d+) gen=(\d+) need=1 free=0\b"
@@ -227,11 +237,13 @@ def check_retirement(trace, symbols):
 
     leave_retire = retired("leave")
     leave = leave_retire[1]
-    waits = re.search(
-        rf"PRF leave-wait tid=0 sn={leave} save={save} owner={owner} gen={gen}\b",
-        trace,
-    )
-    require(waits, "LEAVE never waited for its pending SAVE")
+    if case == "retire":
+        waits = re.search(
+            rf"PRF leave-wait tid=0 sn={leave} save={save} owner={owner} gen={gen}\b",
+            trace,
+        )
+        require(waits, "LEAVE never waited for its pending SAVE")
+        ordered(borrow, waits, save_retire)
     resident = one(
         rf"PRF save-resident tid=0 sn={save} owner={owner} arch=8 phys={held} "
         rf"gen={gen} addr={pc('save_address')}\b"
@@ -247,13 +259,19 @@ def check_retirement(trace, symbols):
         rf"PRF leave-slot-retire tid=0 sn={leave} arch=8 old={b_phys}\n"
         rf"[^\n]*Enqueue integer P{b_phys}\b"
     )
-    ordered(borrow, waits, save_retire, resident, leave_slot, slot_commit)
+    ordered(save_retire, resident, leave_slot, slot_commit)
     ordered(owner_retire, slot_commit, leave_retire, freed)
     fifo = re.compile(rf"(?:Enqueue|Dequeue) integer P{held}\b")
     require(
         not fifo.search(trace, hold.end(), freed.start()),
         f"Borrowed P{held} crossed the free list before LEAVE retirement",
     )
+
+    if case == "load":
+        check_first_read(
+            events, inject, b_phys, leave_slot, leave_retire, freed
+        )
+        return
 
     first_write = retired("first_write")
     write = first_write[1]
@@ -285,10 +303,191 @@ def check_retirement(trace, symbols):
     )
 
 
+def check_first_read(
+    events, save_inject, callee_phys, leave_slot, leave, freed
+):
+    trace = events.text
+    pc, one, retired = events.pc, events.one, events.retired
+    save, borrower, held = save_inject.group(1, 2, 3)
+    first_pc = pc("first_read")
+    slot = pc("save_address")
+    require(
+        pc("caller_value") == "0x401"
+        and pc("borrower_value") != pc("caller_value"),
+        "Caller value must be 0x401 and differ from the borrower's result",
+    )
+    # The floating load consumes the borrower's value as an address.
+    # Its real request distinguishes an overwrite of P from a stale caller P.
+    cold = retired("cold_load")
+    cold_access = one(
+        rf"PRF send tid=0 sn={cold[1]} pc={pc('cold_load')} "
+        rf"addr={pc('borrower_value')} size=8\b"
+    )
+    ordered(cold_access, cold, retired("check_callee"), leave)
+    inject = one(
+        rf"PRF load-inject tid=0 sn=(\d+) owner=(\d+) pc={first_pc} "
+        rf"arch=8 new={callee_phys} addr={slot} free=(\d+)\b"
+    )
+    load, consumer, free_after = inject.groups()
+    require(
+        int(consumer) % 2 == 0 and int(load) == int(consumer) - 1,
+        "LOAD did not occupy the first reader's prefix sequence number",
+    )
+    require(trace.count("PRF load-inject ") == 1, "Unexpected extra LOAD")
+    inserted = re.findall(
+        r"\[tid:0\] \[sn:(\d+)\] Inserting PC \S+ into ROB\.", trace
+    )
+    require(
+        [sn for sn in inserted if int(sn) % 2] == [save, load],
+        "Expected exactly the original SAVE and the first reader's LOAD in ROB",
+    )
+    stall = re.search(
+        rf"PRF load-wait tid=0 sn={consumer} pc={first_pc} arch=8 "
+        rf"addr={slot} dests=0 need=1 free=0\b",
+        trace,
+    )
+    require(
+        stall, "The memory-resident store source never waited for a register"
+    )
+    ordered(leave_slot, stall, leave, freed)
+
+    # SAVE observed an empty FIFO. Replay actual pushes and pops to establish
+    # its state at the first stall, independently of the load-wait count.
+    fifo = re.compile(r"(Enqueue|Dequeue) integer P(\d+)\b")
+    available = deque()
+    for op, phys in fifo.findall(trace, save_inject.end(), stall.start()):
+        if op == "Enqueue":
+            available.append(phys)
+        else:
+            require(
+                available and available.popleft() == phys,
+                f"Unexpected integer FIFO dequeue of P{phys}",
+            )
+    require(
+        not available, f"Integer FIFO still had {list(available)} at stall"
+    )
+
+    # LEAVE must supply the first available register. Younger retirements
+    # in the same batch may enqueue behind it before Rename retries.
+    moves = list(fifo.finditer(trace, stall.end(), inject.start()))
+    pops = [event for event in moves if event[1] == "Dequeue"]
+    require(
+        moves
+        and moves[0].groups() == ("Enqueue", callee_phys)
+        and moves[0].end() == freed.end(),
+        "An ordinary register became available before LEAVE returned the callee's",
+    )
+    require(
+        len(pops) == 1
+        and pops[0][2] == callee_phys
+        and len(moves) - 2 == int(free_after),
+        "The prefix did not take the register returned by LEAVE from the FIFO",
+    )
+    mapping = one(
+        rf"PRF rename tid=0 sn={load} pc={first_pc} arch=8 "
+        rf"old=-1 new={callee_phys} free={free_after}\b"
+    )
+    earlier_mapping = re.compile(r"PRF rename tid=0 sn=\d+ pc=\S+ arch=8\b")
+    require(
+        not earlier_mapping.search(trace, leave_slot.end(), mapping.start()),
+        "s0 received a physical mapping before LOAD",
+    )
+    ordered(freed, pops[0], mapping, inject)
+
+    def first_issue(sn):
+        # Translation can reissue the same DynInst. Its earliest issue must
+        # already satisfy its input dependencies.
+        event = re.search(
+            rf"Thread 0: Issuing instruction PC \({first_pc}=>\S+ \[sn:{sn}\]",
+            trace,
+        )
+        require(event, f"Missing IQ issue for SN {sn}")
+        return event
+
+    source = one(
+        rf"PRF load-consumer tid=0 sn={consumer} src=\d+ "
+        rf"phys={callee_phys} ready=([01])\b"
+    )
+    send = one(rf"PRF send tid=0 sn={load} pc={first_pc} addr={slot} size=8\b")
+    response = one(
+        rf"PRF response tid=0 sn={load} pc={first_pc} addr={slot} size=8\b"
+    )
+    result = one(
+        rf"PRF load-result tid=0 sn={load} phys={callee_phys} "
+        rf"addr={slot} value={pc('caller_value')}\b"
+    )
+    load_retired = one(
+        rf"PRF load-retire tid=0 sn={load} owner={consumer} arch=8 "
+        rf"phys={callee_phys} addr={slot}\b"
+    )
+    consumer_retired = retired("first_read", consumer)
+    ordered(
+        inject,
+        first_issue(load),
+        send,
+        response,
+        result,
+        retired("first_read", load),
+        load_retired,
+        consumer_retired,
+    )
+    store_issue = first_issue(consumer)
+    ordered(inject, source, store_issue)
+    if source.start() < result.start():
+        require(
+            source[1] == "0",
+            "The store source was ready before LOAD writeback",
+        )
+    stored = one(
+        rf"Doing write to store idx \d+, addr {pc('result_address')} "
+        rf"\| storeHead:\d+ \[sn:{consumer}\]"
+    )
+    ordered(result, store_issue, stored, consumer_retired)
+
+    # The next read is also a write. Its input must still see the loaded
+    # register, while its integer destination gets a distinct new register.
+    reuse = retired("reuse")
+    reread = one(
+        rf"\[tid:0\] Processing instruction \[sn:{reuse[1]}\] with PC "
+        rf"\({pc('reuse')}=>[^\n]+\n[^\n]*\[tid:0\] "
+        rf"Looking up integer arch reg 8, got phys reg {callee_phys} \(integer\)"
+    )
+    new_dest = one(
+        rf"PRF rename tid=0 sn={reuse[1]} pc={pc('reuse')} arch=8 "
+        rf"old={callee_phys} new=(\d+)\b"
+    )
+    require(
+        new_dest[1] not in (held, callee_phys), "RMW reused a live register"
+    )
+    ordered(source, reread, new_dest, reuse)
+    ordered(
+        consumer_retired,
+        reuse,
+        retired("verify_reuse"),
+        retired("check_borrower"),
+        retired("check_result"),
+        retired("verify_result"),
+        retired("check_slot"),
+        retired("verify_slot"),
+        retired("pass"),
+    )
+    require(
+        not re.search(rf"PRF retire tid=0 sn=\d+ pc={pc('bad')}\b", trace),
+        "Guest retired its failure signature",
+    )
+    print(
+        f"tid=0 SAVE={save} retained {pc('caller_value')} at {slot}. "
+        f"Borrower {borrower} retired on P{held}. First read {consumer} "
+        f"waited with zero integer destinations and an empty FIFO. LEAVE {leave[1]} "
+        f"returned P{callee_phys} to LOAD {load}. The store and later RMW "
+        f"read P{callee_phys}, and the guest verified both values and the borrower."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--case", choices=("squash", "retire"), default="squash"
+        "--case", choices=("squash", "retire", "load"), default="squash"
     )
     parser.add_argument("nm")
     parser.add_argument("gem5", nargs="?")
@@ -339,7 +538,7 @@ def main():
     }
     opener = gzip.open if trace.suffix == ".gz" else open
     with opener(trace, "rt") as stream:
-        if args.case == "retire":
+        if args.case in ("retire", "load"):
             config = configparser.ConfigParser(interpolation=None)
             config.read(trace.parent / "config.ini")
             cpu = config["system.cpu"]
@@ -353,7 +552,7 @@ def main():
             first = next(
                 (line for line in stream if "PRF protect " in line), ""
             )
-            check_retirement(first + stream.read(), symbols)
+            check_retirement(first + stream.read(), symbols, args.case)
         else:
             check_trace(stream.read(), symbols)
     return 0

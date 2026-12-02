@@ -75,6 +75,8 @@ class Store : public MemInst
 #if USE_DASICS
 /** Internal O3 timing store for the trusted context's s0 slot. */
 const StaticInstPtr &dasicsSaveInst();
+/** Internal O3 timing load from the slot recorded by a retired SAVE. */
+StaticInstPtr dasicsLoadInst(Addr slot_addr);
 #endif
 
 } // namespace RiscvISA
