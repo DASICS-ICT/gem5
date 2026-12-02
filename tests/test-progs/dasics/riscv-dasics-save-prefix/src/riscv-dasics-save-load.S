@@ -54,6 +54,9 @@ prefix_check_callee:
 prefix_leave:
     .word   0x0000500b              /* leave */
 
+#ifdef SQUASH_FIRST_READ
+    squash_first_read
+#else
     /* Retirements older than the cold load replenish exactly this many
      * registers. These overwrites cannot retire ahead of LEAVE. */
 prefix_pressure_begin:
@@ -70,6 +73,7 @@ prefix_reuse:
     li      t1, prefix_caller_value + 1
 prefix_verify_reuse:
     bne     s0, t1, prefix_bad
+#endif
 prefix_check_borrower:
     bne     t2, a4, prefix_bad
     li      t1, prefix_caller_value

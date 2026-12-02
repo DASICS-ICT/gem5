@@ -17,11 +17,8 @@ def require(condition, message):
 
 
 def check_trace(trace, symbols):
-    def find(pattern, start=0, end=None):
-        stop = len(trace) if end is None else end
-        match = re.compile(pattern, re.MULTILINE).search(trace, start, stop)
-        require(match, f"Missing event matching {pattern}")
-        return match
+    events = RetirementTrace(trace, symbols)
+    find = events.find
 
     # PC identifies the guest's static write window. All subsequent joins use
     # the dynamic identity so repeated fetches cannot supply missing events.
@@ -106,30 +103,13 @@ def check_trace(trace, symbols):
         max(owner_rob.end(), iq.end(), ready.end()),
     )
     boundary = int(branch[1])
-    require(boundary < save, "SAVE is older than the mispredicted branch")
     find(
         rf"PRF save-sq tid=0 sn={save} va={symbols['prefix_save_address']:#x} "
         rf"data={symbols['prefix_caller_value']:#x}\b",
         inject.end(),
         branch.start(),
     )
-    start = find(r"Starting to squash within the ROB\.", branch.end())
-    # doSquash can clear a single request in several cycles. Bound the
-    # search before the next call to ROB::squash starts another request.
-    next_request = trace.find(
-        "Starting to squash within the ROB.", start.end()
-    )
-    stop = len(trace) if next_request == -1 else next_request
-    cutoff = find(
-        rf"\[tid:0\] Squashing instructions until \[sn:{boundary}\]",
-        start.end(),
-        stop,
-    )
-    squash = rf"\[tid:0\] Squashing instruction PC {pc_state}, seq num "
-    owner_squash = find(rf"{squash}{owner}\.", cutoff.end(), stop)
-    find(rf"{squash}{save}\.", owner_squash.end(), stop)
-    normal_retire = rf"PRF retire tid=0 sn=(?:{save}|{owner})\b"
-    require(not re.search(normal_retire, trace), "Wrong-path pair retired")
+    owner_squash = check_pair_squash(events, branch, pc, save, owner)
 
     undo = find(
         rf"PRF borrow-undo tid=0 sn={owner} arch={arch} phys={phys} "
@@ -179,6 +159,14 @@ class RetirementTrace:
         )
         return matches[0]
 
+    def find(self, pattern, start=0, end=None):
+        stop = len(self.text) if end is None else end
+        match = re.compile(pattern, re.MULTILINE).search(
+            self.text, start, stop
+        )
+        require(match, f"Missing event matching {pattern}")
+        return match
+
     def pc(self, name):
         return hex(self.symbols[f"prefix_{name}"])
 
@@ -192,6 +180,32 @@ def ordered(*events):
             left.end() <= right.start(),
             f"{left.group()} did not precede {right.group()}",
         )
+
+
+def check_pair_squash(events, branch, pc, prefix, owner):
+    boundary = int(branch[1])
+    require(boundary < int(prefix), "Branch is younger than its prefix pair")
+    # Commit calls ROB::squash synchronously. Multiple doSquash cycles can
+    # belong to this request, up to the next ROB::squash.
+    start = events.find(
+        r"\n[^\n]*\[tid:0\] Redirecting to PC [^\n]+\n"
+        r"[^\n]*Starting to squash within the ROB\.\n"
+        rf"[^\n]*\[tid:0\] Squashing instructions until \[sn:{boundary}\]",
+        branch.end(),
+    )
+    require(
+        start.start() == branch.end(), "ROB request belongs to another branch"
+    )
+    next_request = events.text.find(
+        "Starting to squash within the ROB.", start.end()
+    )
+    stop = next_request if next_request != -1 else len(events.text)
+    squash = rf"\[tid:0\] Squashing instruction PC \({pc}=>\S+, seq num "
+    owner_squash = events.find(rf"{squash}{owner}\.", start.end(), stop)
+    events.find(rf"{squash}{prefix}\.", owner_squash.end(), stop)
+    retired = rf"PRF retire tid=0 sn=(?:{prefix}|{owner})\b"
+    require(not re.search(retired, events.text), "Wrong-path pair retired")
+    return owner_squash
 
 
 def check_retirement(trace, symbols, case):
@@ -267,6 +281,22 @@ def check_retirement(trace, symbols, case):
         f"Borrowed P{held} crossed the free list before LEAVE retirement",
     )
 
+    if case in ("load", "load-squash"):
+        require(
+            pc("caller_value") == "0x401"
+            and pc("borrower_value") != pc("caller_value"),
+            "Caller value must be 0x401 and differ from the borrower's result",
+        )
+        # The floating load consumes the borrower's result as its address.
+        cold = retired("cold_load")
+        cold_access = one(
+            rf"PRF send tid=0 sn={cold[1]} pc={pc('cold_load')} "
+            rf"addr={pc('borrower_value')} size=8\b"
+        )
+        ordered(cold_access, cold, retired("check_callee"), leave_retire)
+    if case == "load-squash":
+        check_load_squash(events, leave_retire, save)
+        return
     if case == "load":
         check_first_read(
             events, inject, b_phys, leave_slot, leave_retire, freed
@@ -311,19 +341,6 @@ def check_first_read(
     save, borrower, held = save_inject.group(1, 2, 3)
     first_pc = pc("first_read")
     slot = pc("save_address")
-    require(
-        pc("caller_value") == "0x401"
-        and pc("borrower_value") != pc("caller_value"),
-        "Caller value must be 0x401 and differ from the borrower's result",
-    )
-    # The floating load consumes the borrower's value as an address.
-    # Its real request distinguishes an overwrite of P from a stale caller P.
-    cold = retired("cold_load")
-    cold_access = one(
-        rf"PRF send tid=0 sn={cold[1]} pc={pc('cold_load')} "
-        rf"addr={pc('borrower_value')} size=8\b"
-    )
-    ordered(cold_access, cold, retired("check_callee"), leave)
     inject = one(
         rf"PRF load-inject tid=0 sn=(\d+) owner=(\d+) pc={first_pc} "
         rf"arch=8 new={callee_phys} addr={slot} free=(\d+)\b"
@@ -394,55 +411,9 @@ def check_first_read(
     )
     ordered(freed, pops[0], mapping, inject)
 
-    def first_issue(sn):
-        # Translation can reissue the same DynInst. Its earliest issue must
-        # already satisfy its input dependencies.
-        event = re.search(
-            rf"Thread 0: Issuing instruction PC \({first_pc}=>\S+ \[sn:{sn}\]",
-            trace,
-        )
-        require(event, f"Missing IQ issue for SN {sn}")
-        return event
-
-    source = one(
-        rf"PRF load-consumer tid=0 sn={consumer} src=\d+ "
-        rf"phys={callee_phys} ready=([01])\b"
+    source, consumer_retired = check_reloaded_store(
+        events, inject, load, consumer, callee_phys
     )
-    send = one(rf"PRF send tid=0 sn={load} pc={first_pc} addr={slot} size=8\b")
-    response = one(
-        rf"PRF response tid=0 sn={load} pc={first_pc} addr={slot} size=8\b"
-    )
-    result = one(
-        rf"PRF load-result tid=0 sn={load} phys={callee_phys} "
-        rf"addr={slot} value={pc('caller_value')}\b"
-    )
-    load_retired = one(
-        rf"PRF load-retire tid=0 sn={load} owner={consumer} arch=8 "
-        rf"phys={callee_phys} addr={slot}\b"
-    )
-    consumer_retired = retired("first_read", consumer)
-    ordered(
-        inject,
-        first_issue(load),
-        send,
-        response,
-        result,
-        retired("first_read", load),
-        load_retired,
-        consumer_retired,
-    )
-    store_issue = first_issue(consumer)
-    ordered(inject, source, store_issue)
-    if source.start() < result.start():
-        require(
-            source[1] == "0",
-            "The store source was ready before LOAD writeback",
-        )
-    stored = one(
-        rf"Doing write to store idx \d+, addr {pc('result_address')} "
-        rf"\| storeHead:\d+ \[sn:{consumer}\]"
-    )
-    ordered(result, store_issue, stored, consumer_retired)
 
     # The next read is also a write. Its input must still see the loaded
     # register, while its integer destination gets a distinct new register.
@@ -460,20 +431,8 @@ def check_first_read(
         new_dest[1] not in (held, callee_phys), "RMW reused a live register"
     )
     ordered(source, reread, new_dest, reuse)
-    ordered(
-        consumer_retired,
-        reuse,
-        retired("verify_reuse"),
-        retired("check_borrower"),
-        retired("check_result"),
-        retired("verify_result"),
-        retired("check_slot"),
-        retired("verify_slot"),
-        retired("pass"),
-    )
-    require(
-        not re.search(rf"PRF retire tid=0 sn=\d+ pc={pc('bad')}\b", trace),
-        "Guest retired its failure signature",
+    check_load_signature(
+        events, consumer_retired, reuse, retired("verify_reuse")
     )
     print(
         f"tid=0 SAVE={save} retained {pc('caller_value')} at {slot}. "
@@ -484,10 +443,224 @@ def check_first_read(
     )
 
 
+def load_writeback(events, load, load_pc, phys, check_prf):
+    slot = events.pc("save_address")
+    value = events.pc("caller_value")
+    access = rf"tid=0 sn={load} pc={load_pc} addr={slot} size=8\b"
+    send = events.one(rf"PRF send {access}")
+    response = events.one(rf"PRF response {access}")
+    result = events.one(
+        rf"PRF load-result tid=0 sn={load} phys={phys} "
+        rf"addr={slot} value={value}\b"
+    )
+    ordered(send, response, result)
+    if check_prf:
+        events.find(
+            rf"RegFile: Setting int register {phys} to {value}\b",
+            response.end(),
+            result.start(),
+        )
+    return send, result
+
+
+def check_reloaded_store(
+    events, inject, load, consumer, phys, *, check_prf=False
+):
+    trace = events.text
+    pc, one, retired = events.pc, events.one, events.retired
+    first_pc = pc("first_read")
+    slot = pc("save_address")
+
+    def first_issue(sn):
+        # Translation can reissue the same DynInst. Its earliest issue must
+        # already satisfy its input dependencies.
+        event = re.search(
+            rf"Thread 0: Issuing instruction PC \({first_pc}=>\S+ \[sn:{sn}\]",
+            trace,
+        )
+        require(event, f"Missing IQ issue for SN {sn}")
+        return event
+
+    source = one(
+        rf"PRF load-consumer tid=0 sn={consumer} src=\d+ "
+        rf"phys={phys} ready=([01])\b"
+    )
+    send, result = load_writeback(events, load, first_pc, phys, check_prf)
+    load_retired = one(
+        rf"PRF load-retire tid=0 sn={load} owner={consumer} arch=8 "
+        rf"phys={phys} addr={slot}\b"
+    )
+    consumer_retired = retired("first_read", consumer)
+    ordered(
+        inject,
+        first_issue(load),
+        send,
+        result,
+        retired("first_read", load),
+        load_retired,
+        consumer_retired,
+    )
+    store_issue = first_issue(consumer)
+    ordered(inject, source, store_issue)
+    if source.start() < result.start():
+        require(
+            source[1] == "0",
+            "The store source was ready before LOAD writeback",
+        )
+    stored = one(
+        rf"Doing write to store idx \d+, addr {pc('result_address')} "
+        rf"\| storeHead:\d+ \[sn:{consumer}\]"
+    )
+    ordered(result, store_issue, stored, consumer_retired)
+    return source, consumer_retired
+
+
+def check_load_signature(events, *retirements):
+    pc, retired = events.pc, events.retired
+    ordered(
+        *retirements,
+        retired("check_borrower"),
+        retired("check_result"),
+        retired("verify_result"),
+        retired("check_slot"),
+        retired("verify_slot"),
+        retired("pass"),
+    )
+    require(
+        not re.search(
+            rf"PRF retire tid=0 sn=\d+ pc={pc('bad')}\b", events.text
+        ),
+        "Guest retired its failure signature",
+    )
+
+
+def load_allocation(events, name):
+    pc = events.pc(name)
+    inject = events.one(
+        rf"PRF load-inject tid=0 sn=(\d+) owner=(\d+) pc={pc} "
+        rf"arch=8 new=(\d+) addr={events.pc('save_address')} free=(\d+)\b"
+    )
+    load, owner, phys, free = inject.groups()
+    require(
+        int(owner) % 2 == 0 and int(load) + 1 == int(owner),
+        f"Wrong prefix sequence for {name}",
+    )
+    mapping = events.one(
+        rf"PRF rename tid=0 sn={load} pc={pc} arch=8 old=-1 "
+        rf"new={phys} free={free}\b"
+    )
+    # This iteration of the Rename loop processes just the prefix. Tie the
+    # FIFO pop to this rename, even if another allocation reused the same P.
+    start = events.text.rfind(
+        "[tid:0] Sending instructions to IEW.", 0, mapping.start()
+    )
+    require(start >= 0, f"Missing Rename iteration for LOAD {load}")
+    fifo = re.compile(r"(Dequeue|Enqueue) integer P(\d+)\b")
+    moves = list(fifo.finditer(events.text, start, mapping.start()))
+    require(
+        len(moves) == 1 and moves[0].groups() == ("Dequeue", phys),
+        f"LOAD {load} did not dequeue P{phys} from the ordinary integer FIFO",
+    )
+    ordered(moves[0], mapping, inject)
+    return inject, moves[0]
+
+
+def check_load_squash(events, leave, save):
+    trace = events.text
+    pc, one, retired = events.pc, events.one, events.retired
+    slot = pc("save_address")
+    require(
+        len({slot, pc("wrong_address"), pc("result_address")}) == 3,
+        "The SAVE slot and the two store signatures must be distinct",
+    )
+    wrong, wrong_pop = load_allocation(events, "wrong_read")
+    right, right_pop = load_allocation(events, "first_read")
+    w_load, w_store, q1 = wrong.group(1, 2, 3)
+    r_load, r_store, q2 = right.group(1, 2, 3)
+    require(int(w_store) < int(r_load), "Correct path reused the wrong LOAD")
+    require(trace.count("PRF load-inject ") == 2, "Expected two LOADs")
+    inserted = re.findall(
+        r"\[tid:0\] \[sn:(\d+)\] Inserting PC \S+ into ROB\.", trace
+    )
+    require(
+        [sn for sn in inserted if int(sn) % 2] == [save, w_load, r_load],
+        "Expected one SAVE and the two LOADs in ROB",
+    )
+
+    branch_sn = retired("branch")[1]
+    branch = one(
+        rf"\[tid:0\] Squashing due to branch mispred PC:{pc('branch')} "
+        rf"\[sn:({branch_sn})\]"
+    )
+    wrong_pc = pc("wrong_read")
+
+    def insertion(sn):
+        return one(
+            rf"\[tid:0\] \[sn:{sn}\] Inserting PC \({wrong_pc}=>\S+ into ROB\."
+        )
+
+    source = one(
+        rf"PRF load-consumer tid=0 sn={w_store} src=\d+ phys={q1} ready=[01]\b"
+    )
+    ordered(
+        leave, wrong_pop, wrong, insertion(w_load), insertion(w_store), branch
+    )
+    ordered(wrong, source, insertion(w_store))
+    check_pair_squash(events, branch, wrong_pc, w_load, w_store)
+    send, result = load_writeback(events, w_load, wrong_pc, q1, check_prf=True)
+    ordered(wrong, send, result, branch)
+    undo = one(
+        rf"PRF load-undo tid=0 sn={w_load} arch=8 phys={q1} addr={slot}\b"
+    )
+    ordered(branch, undo, right_pop, right)
+    require(
+        trace.count("PRF load-undo ") == 1,
+        "Expected only the wrong LOAD to be undone",
+    )
+
+    # This physical number can be allocated again. Its first membership
+    # transition after our allocation must be the deferred squash return.
+    fifo = re.compile(rf"(Enqueue|Dequeue) integer P{q1}\b")
+    moves = fifo.finditer(trace, wrong_pop.end())
+    release = next(moves, None)
+    require(release and release[1] == "Enqueue", f"Missing return of P{q1}")
+    ordered(undo, release)
+    batch = events.find(
+        r"\[tid:0\] Freeing phys regs of misspeculated instructions\.\n"
+        r"(?:[^\n]*Enqueue integer P\d+\n)*?"
+        rf"[^\n]*Enqueue integer P{q1}\b",
+        undo.end(),
+        release.end(),
+    )
+    require(
+        batch.end() == release.end(), f"P{q1} returned outside squash cleanup"
+    )
+    reuse = next(moves, None)
+    require(
+        reuse is None or reuse[1] == "Dequeue",
+        f"P{q1} returned twice before reallocation",
+    )
+
+    _, store_retire = check_reloaded_store(
+        events, right, r_load, r_store, q2, check_prf=True
+    )
+    check_load_signature(
+        events, store_retire, retired("check_wrong"), retired("verify_wrong")
+    )
+    print(
+        f"tid=0 LEAVE {leave[1]} retired. Branch {branch_sn} squashed LOAD "
+        f"{w_load} after writeback and store {w_store}. Undo restored slot {slot} and "
+        f"returned P{q1} once. LOAD {r_load} reloaded 0x401 into P{q2}, "
+        f"store {r_store} retired, and the guest verified both stack words."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--case", choices=("squash", "retire", "load"), default="squash"
+        "--case",
+        choices=("squash", "retire", "load", "load-squash"),
+        default="squash",
     )
     parser.add_argument("nm")
     parser.add_argument("gem5", nargs="?")
@@ -503,12 +676,15 @@ def main():
                 "running the probe requires gem5, config and --outdir"
             )
         trace = args.outdir / "save-prefix.trace.gz"
+        flags = "O3RegPressure,Rename,Commit,ROB,IQ,FreeList,LSQUnit"
+        if args.case == "load-squash":
+            flags += ",IEW"
         result = subprocess.run(
             [
                 args.gem5,
                 "--listener-mode=off",
                 f"--outdir={args.outdir}",
-                "--debug-flags=O3RegPressure,Rename,Commit,ROB,IQ,FreeList,LSQUnit",
+                f"--debug-flags={flags}",
                 f"--debug-file={trace.name}",
                 args.config,
                 args.elf,
@@ -538,7 +714,7 @@ def main():
     }
     opener = gzip.open if trace.suffix == ".gz" else open
     with opener(trace, "rt") as stream:
-        if args.case in ("retire", "load"):
+        if args.case in ("retire", "load", "load-squash"):
             config = configparser.ConfigParser(interpolation=None)
             config.read(trace.parent / "config.ini")
             cpu = config["system.cpu"]
