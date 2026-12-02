@@ -56,10 +56,16 @@ prefix_cold_load:
     fld     ft3, 0(t2)
 prefix_check_callee:
     bne     s0, t5, prefix_bad
+#ifdef SQUASH_LEAVE
+    squash_leave
+#endif
 prefix_leave:
     .word   0x0000500b              /* leave */
 
-#ifdef SQUASH_FIRST_READ
+#ifdef SQUASH_LEAVE
+prefix_first_read:
+    sd      s0, -8(sp)
+#elif defined(SQUASH_FIRST_READ)
     squash_first_read
 #else
     /* Retirements older than the cold load replenish exactly this many

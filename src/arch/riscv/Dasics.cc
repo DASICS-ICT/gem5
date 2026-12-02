@@ -7,6 +7,7 @@
 
 #include "arch/riscv/faults.hh"
 #include "arch/riscv/isa.hh"
+#include "arch/riscv/regs/int.hh"
 #include "base/bitfield.hh"
 #include "base/logging.hh"
 #include "cpu/exec_context.hh"
@@ -347,10 +348,39 @@ dasicsJumpAccessCheck(ExecContext *xc, Addr target, bool taken,
                                          target);
 }
 
+Addr
+dasicsSaveSlotOffset(const RegId &reg)
+{
+    // The first five frame words hold ra, sp, gp, tp and fcsr.
+    if (reg == int_reg::S0) {
+        return 40;
+    }
+    panic_if(reg != int_reg::S1, "Invalid DASICS SAVE register");
+    return 48;
+}
+
 Fault
 dasicsMemAccessCheck(ExecContext *xc, Addr address, unsigned size,
                      bool isWrite, unsigned vaddrBits)
 {
+    if (const RegId *reg = xc->dasicsSaveReg()) {
+        const Addr offset = dasicsSaveSlotOffset(*reg);
+        // Subtraction rejects a wrapped base + offset, even in a trusted PC.
+        if (isWrite && size == sizeof(uint64_t) && address % size == 0 &&
+            address >= offset &&
+            address - offset == xc->readMiscReg(MISCREG_DASICS_CONTEXT_BASE)) {
+            return NoFault;
+        }
+        const auto mode =
+            static_cast<PrivilegeMode>(xc->readMiscReg(MISCREG_PRV));
+        if (mode == PRV_U || mode == PRV_S) {
+            return std::make_shared<DasicsFault>(
+                mode, DasicsFaultReason::Store, address);
+        }
+        // Machine mode has no DASICS fault cause.
+        return std::make_shared<AddressFault>(address,
+                                              ExceptionCode::STORE_ACCESS);
+    }
     if (dasicsInstIsTrusted(xc, vaddrBits)) {
         return NoFault;
     }

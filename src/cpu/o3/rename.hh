@@ -42,6 +42,7 @@
 #ifndef __CPU_O3_RENAME_HH__
 #define __CPU_O3_RENAME_HH__
 
+#include <array>
 #include <bitset>
 #include <cstdint>
 #include <list>
@@ -224,11 +225,11 @@ class Rename
     void sendToIEW(const DynInstPtr &inst, ThreadID tid);
 
 #if USE_DASICS
-    /** Saved address if an explicit source needs a readable s0 from memory. */
-    std::optional<Addr> dasicsLoadSlot(const DynInstPtr &inst,
-                                       ThreadID tid) const;
-    /** Check the committed hold and the current speculative recovery slot. */
-    bool canBorrowForSave(const DynInstPtr &inst, ThreadID tid) const;
+    /** Distinct readable integer sources still backed by context memory. */
+    uint32_t dasicsLoadSourceMask(const DynInstPtr &inst, ThreadID tid) const;
+    /** Select an eligible committed hold, preferring s0 when both qualify. */
+    std::optional<RegId> dasicsBorrowSource(const DynInstPtr &inst,
+                                            ThreadID tid) const;
     /** Transfer recovery to the context slot after this exact SAVE retires. */
     void retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr);
     /** Check DASICS permissions and apply the authorized rename operation. */
@@ -393,7 +394,7 @@ class Rename
             static constexpr unsigned Count = 32 - FirstReg;
             PhysRegIdPtr mappings[Count] = {};
             std::bitset<Count> valid{};
-            // Validity is independent of residency: a valid, null s0 slot
+            // Validity is independent of residency: a valid, null mapping
             // recovers from context memory; an unreadable caller reads zero.
             std::bitset<Count> savedUnreadable{};
 
@@ -411,10 +412,8 @@ class Rename
             {
                 const auto slot = slotIndex(reg);
                 assert(!valid.test(slot));
-                assert(mapping
-                           ? mapping->is(Class)
-                           : reg.is(IntRegClass) &&
-                                 reg.index() == UnifiedRenameMap::DasicsS0);
+                assert(mapping ? mapping->is(Class)
+                               : UnifiedRenameMap::isDasicsSaveReg(reg));
                 mappings[slot] = mapping;
                 savedUnreadable.set(slot, unreadable);
                 valid.set(slot);
@@ -444,8 +443,9 @@ class Rename
 
         Slots<IntRegClass, 1> intSlots;
         Slots<FloatRegClass, 0> floatSlots;
-        // Only the protected s0 slot can refer to memory.
-        Addr s0SlotAddr = 0;
+        // Each spilled mapping retains the address captured by its own SAVE.
+        std::array<Addr, UnifiedRenameMap::NumDasicsSaveRegs>
+            contextSlotAddrs{};
 
       public:
         PhysRegIdPtr
@@ -461,20 +461,20 @@ class Rename
         void
         moveToContextSlot(const RegId &reg, PhysRegIdPtr phys, Addr slot_addr)
         {
-            assert(reg.index() == UnifiedRenameMap::DasicsS0 && phys &&
+            assert(UnifiedRenameMap::isDasicsSaveReg(reg) && phys &&
                    readableSavedIntMapping(reg) == phys);
             intSlots.mappings[intSlots.slotIndex(reg)] = nullptr;
-            s0SlotAddr = slot_addr;
+            contextSlotAddrs[UnifiedRenameMap::dasicsSaveRegIndex(reg)] =
+                slot_addr;
         }
 
         Addr
         savedSlotAddr(const RegId &reg) const
         {
-            assert(reg.is(IntRegClass) &&
-                   reg.index() == UnifiedRenameMap::DasicsS0);
+            assert(UnifiedRenameMap::isDasicsSaveReg(reg));
             const auto slot = intSlots.slotIndex(reg);
             assert(intSlots.valid.test(slot) && !intSlots.mappings[slot]);
-            return s0SlotAddr;
+            return contextSlotAddrs[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
         }
 
         bool
@@ -492,7 +492,9 @@ class Rename
             if (reg.is(IntRegClass)) {
                 intSlots.save(reg, mapping, unreadable);
                 if (!mapping) {
-                    s0SlotAddr = slot_addr;
+                    const auto slot =
+                        UnifiedRenameMap::dasicsSaveRegIndex(reg);
+                    contextSlotAddrs[slot] = slot_addr;
                 }
             } else {
                 floatSlots.save(reg, mapping, unreadable);
@@ -522,26 +524,35 @@ class Rename
 
     RestoreState restoreState[MaxThreads];
 
-    static bool
-    isProbeS0(const RegId &reg)
+    // A generation lasts until its LEAVE retires. A retired overwrite makes
+    // the protected physical register eligible for borrowing.
+    struct SaveCandidate
     {
-        return reg.is(IntRegClass) &&
-               reg.index() == UnifiedRenameMap::DasicsS0;
+        PhysRegIdPtr phys = nullptr;
+        InstSeqNum generation = 0;
+        bool held = false;
+    };
+    std::array<SaveCandidate, UnifiedRenameMap::NumDasicsSaveRegs> candidates;
+
+    SaveCandidate &
+    saveCandidate(const RegId &reg)
+    {
+        return candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
     }
 
-    // A retired PROREG and overwrite reserve P outside the free list.
-    // SAVE retirement transfers the recovery source to memory. P then
-    // belongs to the borrower, or is returned if that borrower was squashed.
+    // One outstanding SAVE owns the binding until its borrower retires or
+    // is squashed, independently of the other register's protection.
     struct SaveProbe
     {
+        RegId archReg;
         PhysRegIdPtr phys = nullptr;
         InstSeqNum generation = 0;
         InstSeqNum save = 0;
         InstSeqNum owner = 0;
-        bool held = false;
         bool retired = false;
     } saveProbe;
     const bool dasicsSaveProbe;
+    const unsigned numBorrowCandidates;
 #endif
 
     /** Pointer to CPU. */

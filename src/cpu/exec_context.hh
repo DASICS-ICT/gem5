@@ -116,6 +116,13 @@ class ExecContext
      * @name Memory Interface
      */
 #if USE_DASICS
+    /** The protected source of a Rename-generated SAVE, if any. */
+    virtual const RegId *
+    dasicsSaveReg() const
+    {
+        return nullptr;
+    }
+
     /**
      * Submit a side-effect-free ISA access check for the full virtual byte
      * range before initiating memory access. By default, return the fault

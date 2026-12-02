@@ -1162,40 +1162,52 @@ CPU::addInst(const DynInstPtr &inst)
 
 #if USE_DASICS
 DynInstPtr
-CPU::makeDasicsPrefix(const DynInstPtr &owner, const StaticInstPtr &op)
+CPU::makeDasicsPrefix(const DynInstPtr &owner, const StaticInstPtr &op,
+                      unsigned distance)
 {
-    assert(!owner->hasDasicsPrefix && owner->seqNum >= FetchSeqStride &&
-           owner->seqNum % FetchSeqStride == 0);
+    assert(owner->seqNum >= FetchSeqStride &&
+           owner->seqNum % FetchSeqStride == 0 && distance > 0 &&
+           distance < FetchSeqStride);
+    assert(!owner->hasDasicsPrefix() ||
+           distance < owner->lastDasicsPrefixDistance);
     DynInst::Arrays arrays;
     arrays.numSrcs = op->numSrcRegs();
     arrays.numDests = op->numDestRegs();
     const auto &pc = owner->pcState();
     DynInstPtr prefix = new (arrays)
-        DynInst(arrays, op, nullptr, pc, pc, owner->seqNum - 1, this);
+        DynInst(arrays, op, nullptr, pc, pc, owner->seqNum - distance, this);
+    prefix->dasicsPrefixOwner = owner->seqNum;
     prefix->setTid(owner->threadNumber);
     prefix->setThreadState(owner->thread);
     prefix->setInstListIt(instList.insert(owner->getInstListIt(), prefix));
-    owner->hasDasicsPrefix = true;
+    owner->lastDasicsPrefixDistance = distance;
     return prefix;
 }
 
 DynInstPtr
-CPU::makeDasicsSave(const DynInstPtr &borrower, PhysRegIdPtr old_phys)
+CPU::makeDasicsSave(const DynInstPtr &borrower, const RegId &arch_reg,
+                    PhysRegIdPtr old_phys)
 {
     assert(old_phys && old_phys->is(IntRegClass));
-    DynInstPtr save = makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst());
+    assert(!borrower->hasDasicsPrefix());
+    DynInstPtr save =
+        makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst(arch_reg), 1);
     save->setDasicsSave();
     save->renamedSrcIdx(0, old_phys);
     return save;
 }
 
 DynInstPtr
-CPU::makeDasicsLoad(const DynInstPtr &owner, Addr slot_addr)
+CPU::makeDasicsLoad(const DynInstPtr &owner, const RegId &arch_reg,
+                    Addr slot_addr, unsigned remaining_sources)
 {
-    DynInstPtr load =
-        makeDasicsPrefix(owner, RiscvISA::dasicsLoadInst(slot_addr));
+    const auto op = RiscvISA::dasicsLoadInst(arch_reg, slot_addr);
+    const uint32_t bit = 1U << arch_reg.index();
+    assert(!(owner->dasicsLoadArchMask & bit));
+    DynInstPtr load = makeDasicsPrefix(owner, op, remaining_sources);
     load->setDasicsLoad();
     load->setCanIssue();
+    owner->dasicsLoadArchMask |= bit;
     return load;
 }
 #endif

@@ -90,12 +90,11 @@ class DasicsContextAccess : public MemInst
 class DasicsSave final : public DasicsContextAccess
 {
   private:
-    RegId srcRegs[1] = {int_reg::S0};
-    // First saved GPR in the RV64 trusted context, after ra/sp/gp/tp/fcsr.
-    static constexpr Addr S0Offset = 40;
+    RegId srcRegs[1];
 
   public:
-    DasicsSave() : DasicsContextAccess("dasics_save_s0", MemWriteOp)
+    DasicsSave(const char *mnem, const RegId &arch_reg)
+        : DasicsContextAccess(mnem, MemWriteOp), srcRegs{arch_reg}
     {
         setRegIdxArrays(reinterpret_cast<RegIdArrayPtr>(&DasicsSave::srcRegs),
                         nullptr);
@@ -108,8 +107,8 @@ class DasicsSave final : public DasicsContextAccess
     {
         // Only Rename can construct this operation. Neither operand of a
         // guest store can select its address or its saved physical source.
-        const Addr addr =
-            xc->readMiscReg(MISCREG_DASICS_CONTEXT_BASE) + S0Offset;
+        const Addr addr = xc->readMiscReg(MISCREG_DASICS_CONTEXT_BASE) +
+                          dasicsSaveSlotOffset(srcRegIdx(0));
         auto *isa = static_cast<ISA *>(xc->tcBase()->getIsaPtr());
         Fault fault = dasicsMemAccessCheck(xc, addr, sizeof(uint64_t), true,
                                            isa->getDasicsVAddrBits());
@@ -132,13 +131,15 @@ class DasicsSave final : public DasicsContextAccess
 class DasicsLoad final : public DasicsContextAccess
 {
   private:
-    RegId destRegs[1] = {int_reg::S0};
+    RegId destRegs[1];
     // The rename map identifies the slot, including across translation retry.
     const Addr slotAddr;
 
   public:
-    explicit DasicsLoad(Addr slot_addr)
-        : DasicsContextAccess("dasics_load_s0", MemReadOp), slotAddr(slot_addr)
+    DasicsLoad(const char *mnem, const RegId &arch_reg, Addr slot_addr)
+        : DasicsContextAccess(mnem, MemReadOp),
+          destRegs{arch_reg},
+          slotAddr(slot_addr)
     {
         setRegIdxArrays(
             nullptr, reinterpret_cast<RegIdArrayPtr>(&DasicsLoad::destRegs));
@@ -175,16 +176,25 @@ class DasicsLoad final : public DasicsContextAccess
 } // anonymous namespace
 
 const StaticInstPtr &
-dasicsSaveInst()
+dasicsSaveInst(const RegId &arch_reg)
 {
-    static const StaticInstPtr inst = new DasicsSave;
-    return inst;
+    static const StaticInstPtr s0 =
+        new DasicsSave("dasics_save_s0", int_reg::S0);
+    static const StaticInstPtr s1 =
+        new DasicsSave("dasics_save_s1", int_reg::S1);
+    panic_if(arch_reg != int_reg::S0 && arch_reg != int_reg::S1,
+             "Invalid DASICS SAVE register");
+    return arch_reg == int_reg::S0 ? s0 : s1;
 }
 
 StaticInstPtr
-dasicsLoadInst(Addr slot_addr)
+dasicsLoadInst(const RegId &arch_reg, Addr slot_addr)
 {
-    return new DasicsLoad(slot_addr);
+    panic_if(arch_reg != int_reg::S0 && arch_reg != int_reg::S1,
+             "Invalid DASICS LOAD register");
+    const char *mnem =
+        arch_reg == int_reg::S0 ? "dasics_load_s0" : "dasics_load_s1";
+    return new DasicsLoad(mnem, arch_reg, slot_addr);
 }
 #endif
 

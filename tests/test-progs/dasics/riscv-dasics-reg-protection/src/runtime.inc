@@ -68,7 +68,10 @@
     .section .text.init,"ax",@progbits
     .globl _start
 _start:
-    la      t0, machine_trap_handler
+#ifndef TEST_TRAP_ENTRY
+#define TEST_TRAP_ENTRY machine_trap_handler
+#endif
+    la      t0, TEST_TRAP_ENTRY
     csrw    mtvec, t0
     csrw    mie, zero
     csrw    mideleg, zero
@@ -240,11 +243,16 @@ machine_trap_handler:
     li      t6, 0
 #else
     /* These pages are valid U mappings; the fault must come from DASICS. */
-#if TEST_SCENARIO <= 2
+#ifdef SAVE_SLOT_SENTINEL
+    la      t1, prefix_save_address
+#elif TEST_SCENARIO <= 2
     la      t1, context_frame
 #else
     la      t1, a_stack_top
     addi    t1, t1, -8
+#endif
+#ifdef SAVE_SLOT_SENTINEL
+prefix_verify_tval:
 #endif
     bne     t0, t1, machine_fail
     li      t6, 28
@@ -254,8 +262,20 @@ machine_trap_handler:
 #else
     li      t1, 3
 #endif
+#ifdef SAVE_SLOT_SENTINEL
+prefix_verify_reason:
+#endif
     bne     t0, t1, machine_fail
     li      t6, 29
+#ifdef SAVE_SLOT_SENTINEL
+    la      t0, prefix_save_address
+prefix_check_slot:
+    ld      t1, 0(t0)
+    li      t2, SAVE_SLOT_SENTINEL
+prefix_verify_slot:
+    bne     t1, t2, machine_fail
+prefix_pass:
+#else
     li      t0, LOAD_DEST_VALUE
     bne     a4, t0, machine_fail
     li      t6, 30
@@ -281,6 +301,7 @@ machine_trap_handler:
     csrr    t0, CSR_DASICS_CONTEXT_BASE
     la      t1, context_frame
     bne     t0, t1, machine_fail
+#endif
     li      t6, 0
 #endif
 

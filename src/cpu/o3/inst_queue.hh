@@ -433,11 +433,11 @@ class InstructionQueue
     std::list<DynInstPtr> instList[MaxThreads];
 
 #if USE_DASICS
-    // SAVE dispatch reserves the immediately following dynamic sequence
-    // number. Retirement and borrower dispatch may reach the IQ in either
-    // order. A squash of the owner cancels both halves of the rendezvous.
+    // SAVE retirement and borrower dispatch may reach the IQ in either
+    // order. Remember both identities until the owner issues or is squashed.
     struct DasicsSaveDependency
     {
+        InstSeqNum save = 0;
         InstSeqNum owner = 0;
         DynInstPtr borrower;
         bool retired = false;

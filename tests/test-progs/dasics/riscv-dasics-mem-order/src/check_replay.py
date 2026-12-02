@@ -9,16 +9,34 @@ import sys
 from pathlib import Path
 
 
-def check_replay(trace, symbols):
+def check_replay(trace, symbols, *, fetch_stride=None):
     load = rf"\({symbols['order_load']:#x}=>[^\s]*"
     store = rf"\({symbols['order_store']:#x}=>[^\s]*"
     sn = r"\[sn:(\d+)\]"
     created = rf"Instruction PC {load} created {sn}"
-    fetched = re.findall(rf"Instruction PC \S+ created {sn}", trace)
-    if not fetched or any(
-        int(seq) != 2 * i for i, seq in enumerate(fetched, 1)
+    fetched = list(
+        map(int, re.findall(rf"Instruction PC \S+ created {sn}", trace))
+    )
+    if not fetched:
+        raise ValueError("Missing Fetch sequence numbers")
+    if fetch_stride is None:
+        # Offline replay also accepts complete traces from the one-slot model.
+        fetch_stride = fetched[0]
+    if fetch_stride not in (2, 3) or any(
+        seq != fetch_stride * i for i, seq in enumerate(fetched, 1)
     ):
-        raise ValueError("Expected Fetch sequence numbers 2, 4, 6, ...")
+        raise ValueError(
+            f"Expected Fetch sequence numbers at stride {fetch_stride}"
+        )
+    # This workload has no prefixes. Every instruction entering the ROB
+    # must have been created by Fetch, including at the replay boundary.
+    inserted = set(
+        map(int, re.findall(rf"{sn} Inserting PC \S+ into ROB\.", trace))
+    )
+    if not inserted or inserted.difference(fetched):
+        raise ValueError(
+            "Unexpected ROB insertion in a reserved sequence slot"
+        )
     pos = 0
 
     def expect(pattern):
@@ -30,7 +48,7 @@ def check_replay(trace, symbols):
         return match
 
     old = int(expect(created)[1])
-    # Every fetched SN is even, so this inclusive squash boundary is unused.
+    # The inclusive squash boundary is one less than the violating load.
     cutoff = old - 1
 
     pair = expect(
@@ -46,6 +64,10 @@ def check_replay(trace, symbols):
     expect(rf"Squashing instructions until \[sn:{cutoff}\]")
     expect(rf"Squashing instruction PC {load}, seq num {old}\.")
     new = int(expect(created)[1])
+    if not {old, new} <= inserted:
+        raise ValueError(
+            "Missing ROB insertion of the original or refetched load"
+        )
     committed = rf"{sn} Committing instruction with PC {load}"
     if not int(pair[1]) < old < new:
         raise ValueError(
@@ -60,7 +82,8 @@ def check_replay(trace, symbols):
     print(
         f"Store PC={symbols['order_store']:#x} SN={pair[1]}, "
         f"load PC={symbols['order_load']:#x} SN={old} squashed, "
-        f"cutoff={cutoff} absent from Fetch, refetched SN={new} committed, "
+        f"reserved preceding SNs {old - fetch_stride + 1}..{cutoff} empty, "
+        f"cutoff={cutoff}, refetched SN={new} committed, "
         "guest load matched the stored value."
     )
 
@@ -99,7 +122,7 @@ def main():
         for addr, _, name in (line.split() for line in nm.splitlines())
     }
     with gzip.open(trace, "rt") as stream:
-        check_replay(stream.read(), symbols)
+        check_replay(stream.read(), symbols, fetch_stride=3)
     return 0
 
 

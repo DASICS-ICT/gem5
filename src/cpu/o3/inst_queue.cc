@@ -787,7 +787,8 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
     if (new_inst->isDasicsSave()) {
         auto &dep = dasicsSave[new_inst->threadNumber];
         panic_if(dep.owner, "DASICS SAVE overlaps owner %llu", dep.owner);
-        dep.owner = new_inst->seqNum + 1;
+        dep.save = new_inst->seqNum;
+        dep.owner = new_inst->dasicsPrefixOwner;
     } else if (new_inst->isDasicsSaveBorrower) {
         auto &dep = dasicsSave[new_inst->threadNumber];
         panic_if(dep.owner != new_inst->seqNum || dep.borrower ||
@@ -1692,7 +1693,7 @@ void
 InstructionQueue::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
 {
     auto &dep = dasicsSave[tid];
-    if (dep.owner != save_sn + 1) {
+    if (dep.save != save_sn) {
         return; // A squash discarded the borrower but preserved SAVE.
     }
 
@@ -1721,8 +1722,7 @@ InstructionQueue::addIfReady(const DynInstPtr &inst)
         DPRINTF(O3RegPressure,
                 "PRF borrow-release tid=%u save=%llu owner=%llu "
                 "operands_ready=%u\n",
-                inst->threadNumber, dep.owner - 1, dep.owner,
-                inst->readyToIssue());
+                inst->threadNumber, dep.save, dep.owner, inst->readyToIssue());
         inst->waitingForDasicsSave = false;
         dep = {};
     }

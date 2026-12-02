@@ -13,11 +13,15 @@ namespace gem5
 {
 
 class ExecContext;
+class RegId;
 
 namespace RiscvISA
 {
 
 #if USE_DASICS
+/** Byte offset of the hardware-saveable register in the trusted RV64 frame. */
+Addr dasicsSaveSlotOffset(const RegId &reg);
+
 /**
  * Classify decoded CSR instructions for a squash after successful commit.
  * Uses architectural write intent, including writes of an unchanged value.
@@ -106,12 +110,13 @@ Fault dasicsJumpAccessCheck(ExecContext *xc, Addr target, bool taken,
                             unsigned vaddrBits);
 
 /**
- * Check an ordinary scalar access against the current S/U data permissions.
- * address is the original effective virtual address; size is a byte count.
- * vaddrBits applies only to source-PC trust, not the data-address comparison.
- * Privilege, source trust, and the matching load/store close bit can bypass
- * the check. A rejection carries the original address in a DasicsFault;
- * this function does not access memory or change architectural state.
+ * Check a scalar access using its effective virtual address and byte count.
+ * A Rename-generated SAVE must write one aligned doubleword to its register's
+ * trusted frame slot. A malformed SAVE raises a DASICS store fault in U/S
+ * mode or a store access fault in M mode.
+ * Ordinary accesses use privilege, source-PC trust (vaddrBits), close bits
+ * and data bounds. A rejection carries the original effective address.
+ * This function does not access memory or change architectural state.
  */
 Fault dasicsMemAccessCheck(ExecContext *xc, Addr address, unsigned size,
                            bool isWrite, unsigned vaddrBits);

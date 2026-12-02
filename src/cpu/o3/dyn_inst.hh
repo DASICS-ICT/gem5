@@ -167,8 +167,18 @@ class DynInst : public ExecContext, public RefCounted
     // Borrow identity survives the issue permission granted by SAVE.
     bool isDasicsSaveBorrower = false;
     bool waitingForDasicsSave = false;
-    // Each fetched instruction has one sequence number for a SAVE or LOAD.
-    bool hasDasicsPrefix = false;
+    // On a generated prefix, identifies the fetched instruction it serves.
+    InstSeqNum dasicsPrefixOwner = 0;
+    // Distance from this guest to its last injected prefix. Zero means none;
+    // decreasing distances preserve program order across Rename retries.
+    uint8_t lastDasicsPrefixDistance = 0;
+    bool
+    hasDasicsPrefix() const
+    {
+        return lastDasicsPrefixDistance != 0;
+    }
+    // Distinct architectural integer sources reloaded for this guest.
+    uint32_t dasicsLoadArchMask = 0;
 #endif // USE_DASICS
 
     /** InstRecord that tracks this instructions. */
@@ -224,8 +234,8 @@ class DynInst : public ExecContext, public RefCounted
         NoCapableFU, /// Processor does not have capability to
                      /// execute the instruction
 #if USE_DASICS
-        DasicsSave, /// Rename-generated save of protected s0
-        DasicsLoad, /// Rename-generated reload of s0 from its context slot
+        DasicsSave, /// Rename-generated store of a protected register
+        DasicsLoad, /// Rename-generated reload from a trusted context slot
 #endif
         MaxFlags
     };
@@ -609,6 +619,11 @@ class DynInst : public ExecContext, public RefCounted
     isDasicsSave() const
     {
         return instFlags[DasicsSave];
+    }
+    const RegId *
+    dasicsSaveReg() const override
+    {
+        return isDasicsSave() ? &staticInst->srcRegIdx(0) : nullptr;
     }
     void
     setDasicsSave()

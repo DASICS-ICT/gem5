@@ -1033,7 +1033,7 @@ Commit::commitInsts()
                     lastCommitedSeqNum[tid] = head_inst->seqNum;
                     DPRINTF(O3RegPressure,
                             "PRF save-retire tid=%u sn=%llu owner=%llu\n", tid,
-                            head_inst->seqNum, head_inst->seqNum + 1);
+                            head_inst->seqNum, head_inst->dasicsPrefixOwner);
                     continue;
                 }
                 if (head_inst->isDasicsLoad()) {
@@ -1043,7 +1043,8 @@ Commit::commitInsts()
                     DPRINTF(O3RegPressure,
                             "PRF load-retire tid=%u sn=%llu owner=%llu "
                             "arch=%u phys=%u addr=%#x\n",
-                            tid, head_inst->seqNum, head_inst->seqNum + 1,
+                            tid, head_inst->seqNum,
+                            head_inst->dasicsPrefixOwner,
                             head_inst->flattenedDestIdx(0).index(),
                             head_inst->renamedDestIdx(0)->index(),
                             head_inst->effAddr);

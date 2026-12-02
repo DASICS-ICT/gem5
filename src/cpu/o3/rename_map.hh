@@ -192,6 +192,12 @@ class SimpleRenameMap
  */
 class UnifiedRenameMap
 {
+#if USE_DASICS
+  public:
+    static constexpr RegIndex FirstDasicsSaveReg = 8; // s0 (x8), s1 (x9)
+    static constexpr unsigned NumDasicsSaveRegs = 2;
+#endif
+
   private:
     std::array<SimpleRenameMap, CCRegClass + 1> renameMaps;
 
@@ -204,8 +210,8 @@ class UnifiedRenameMap
     PhysRegFile *regFile;
 
 #if USE_DASICS
-    // Valid only while this map's s0 entry names context memory.
-    Addr s0SlotAddr = 0;
+    // A null mapping refers to that register's last captured SAVE address.
+    std::array<Addr, NumDasicsSaveRegs> contextSlotAddrs{};
 #endif
 
   public:
@@ -274,35 +280,47 @@ class UnifiedRenameMap
         panic_if(!phys,
                  "Reading DASICS context-backed %s%u at %#x "
                  "requires an automatic LOAD",
-                 arch_reg.className(), arch_reg.index(), s0SlotAddr);
+                 arch_reg.className(), arch_reg.index(),
+                 savedSlotAddr(arch_reg));
 #endif
         return phys;
     }
 
 #if USE_DASICS
-    static constexpr RegIndex DasicsS0 = 8;
+    static bool
+    isDasicsSaveReg(const RegId &reg)
+    {
+        return reg.is(IntRegClass) && reg.index() >= FirstDasicsSaveReg &&
+               reg.index() < FirstDasicsSaveReg + NumDasicsSaveRegs;
+    }
 
-    /** A null integer x8 mapping names its saved context slot. */
+    static unsigned
+    dasicsSaveRegIndex(const RegId &reg)
+    {
+        assert(isDasicsSaveReg(reg));
+        return reg.index() - FirstDasicsSaveReg;
+    }
+
+    /** A null mapping for a borrowable register names its saved slot. */
     bool
     isContextSlot(const RegId &reg) const
     {
-        return reg.is(IntRegClass) && reg.index() == DasicsS0 &&
-               !renameMaps[IntRegClass].lookup(reg);
+        return isDasicsSaveReg(reg) && !renameMaps[IntRegClass].lookup(reg);
     }
 
     void
     setContextSlot(const RegId &reg, Addr slot_addr)
     {
-        assert(reg.is(IntRegClass) && reg.index() == DasicsS0);
+        contextSlotAddrs[dasicsSaveRegIndex(reg)] = slot_addr;
         renameMaps[IntRegClass].setEntry(reg, nullptr);
-        s0SlotAddr = slot_addr;
     }
 
     /** The SAVE address is meaningful only for a context-backed mapping. */
     Addr
     savedSlotAddr(const RegId &reg) const
     {
-        return isContextSlot(reg) ? s0SlotAddr : 0;
+        return isContextSlot(reg) ? contextSlotAddrs[dasicsSaveRegIndex(reg)]
+                                  : 0;
     }
 
     /** Reinstall a protection or history entry with its original backing. */

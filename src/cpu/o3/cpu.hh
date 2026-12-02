@@ -171,9 +171,9 @@ class CPU : public BaseCPU
     bool isCpuDrained() const;
 
 #if USE_DASICS
-    /** Claim the owner's reserved sequence number and insert its prefix. */
+    /** Insert a prefix at the given distance before its owner. */
     DynInstPtr makeDasicsPrefix(const DynInstPtr &owner,
-                                const StaticInstPtr &op);
+                                const StaticInstPtr &op, unsigned distance);
 #endif
 
   public:
@@ -373,9 +373,10 @@ class CPU : public BaseCPU
 #if USE_DASICS
     /** Insert a SAVE immediately before its borrower in global age order. */
     DynInstPtr makeDasicsSave(const DynInstPtr &borrower,
-                              PhysRegIdPtr old_phys);
-    /** Insert a LOAD immediately before the instruction that needs s0. */
-    DynInstPtr makeDasicsLoad(const DynInstPtr &owner, Addr slot_addr);
+                              const RegId &arch_reg, PhysRegIdPtr old_phys);
+    /** Insert a LOAD immediately before the first user of a saved value. */
+    DynInstPtr makeDasicsLoad(const DynInstPtr &owner, const RegId &arch_reg,
+                              Addr slot_addr, unsigned remaining_sources);
 #endif
 
     /** Function to tell the CPU that an instruction has completed. */
@@ -561,8 +562,8 @@ class CPU : public BaseCPU
         return thread[tid]->getTC();
     }
 
-    /** DASICS reserves the preceding odd number for a Rename micro-op. */
-    static constexpr InstSeqNum FetchSeqStride = USE_DASICS ? 2 : 1;
+    /** DASICS reserves N-2 and N-1 for Rename before each fetched op N. */
+    static constexpr InstSeqNum FetchSeqStride = USE_DASICS ? 3 : 1;
 
     /** The next sequence number to allocate at Fetch. */
     InstSeqNum globalSeqNum;
