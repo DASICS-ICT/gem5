@@ -15,6 +15,7 @@ SEQUENCE_FULL_ELFS := $(addprefix $(OUT)-sequence-full-,sw.elf gf.elf)
 COMMON := context.h runtime.inc gate.inc link.ld
 PRF_ELFS := $(addprefix ../build/prf-pressure/,k0.elf k12.elf)
 PRF_SOFTWARE_ELFS := $(addprefix ../build/prf-pressure/software/,k0.elf k12.elf)
+PRF_DUAL_ELFS := $(addprefix ../build/prf-dual/,hw.elf sw.elf)
 ROI_COUNTS ?= 1024 4096
 SEQUENCE_ROI_ELFS := $(foreach mode,software proreg_gf,\
     $(foreach n,$(sort 4 $(ROI_COUNTS)),../build/roi/sequence/$(mode)-$(n).elf))
@@ -51,13 +52,19 @@ VEC_ELFS := $(foreach mode,$(VEC_MODES),$(foreach body,empty compute,\
 VEC_CHECKS := $(addprefix $(VEC_BUILD)/vector-check-,standard.elf variant.elf)
 
 .PHONY: all roi sequence-roi sequence-full-roi proreg-roi proreg-gf-roi clobber-roi fp-clobber-roi \
-    vector-roi vector-roi-all $(VEC_WIDTH_TARGETS) prf-pressure prf-pressure-software prf-pressure-k11 run clean
+    vector-roi vector-roi-all $(VEC_WIDTH_TARGETS) prf-pressure prf-pressure-software prf-pressure-k11 prf-dual run clean
 
 all: $(ELFS) $(SEQUENCE_ELFS) $(SEQUENCE_FULL_ELFS)
 
 roi: $(ROI_ELFS)
 
 prf-pressure: $(PRF_ELFS)
+
+prf-dual: $(PRF_DUAL_ELFS)
+
+$(PRF_DUAL_ELFS): prf-dual.S dual-pressure.inc runtime.inc context.h link.ld $(MAKEFILE_LIST)
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DPRF_DUAL_SOFTWARE=$(if $(filter sw.elf,$(@F)),1,0) $(LDFLAGS) -o $@ $<
 
 prf-pressure-k11: ../build/prf-pressure/k11.elf ../build/prf-pressure/software/k11.elf
 
@@ -153,7 +160,7 @@ run: all
 
 clean:
 	rm -f $(ELFS) $(PRF_ELFS) $(PRF_SOFTWARE_ELFS) $(SEQUENCE_ELFS) $(SEQUENCE_FULL_ELFS) $(SEQUENCE_ROI_ELFS) \
-	    ../build/prf-pressure/k11.elf ../build/prf-pressure/software/k11.elf \
+	    ../build/prf-pressure/k11.elf ../build/prf-pressure/software/k11.elf $(PRF_DUAL_ELFS) \
 	    $(SEQUENCE_FULL_ROI_ELFS) $(SCALAR_ROI_ELFS) \
 	    $(foreach dir,../build $(addprefix ../build/vlen-,256 512 1024),\
 	      $(addprefix $(dir)/,$(notdir $(VEC_CHECKS))) \

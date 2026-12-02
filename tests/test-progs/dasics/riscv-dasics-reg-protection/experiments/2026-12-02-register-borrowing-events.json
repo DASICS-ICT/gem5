@@ -1,0 +1,1382 @@
+{
+    "single": {
+        "int56/sw": {
+            "return_cycles": 487,
+            "first_read_cycles": 487,
+            "cold_wait_cycles": 99,
+            "committed_saves": 0,
+            "committed_loads": 0,
+            "elf": "build/prf-pressure/software/k12.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11426000,
+                "tid": 0,
+                "sn": 44092,
+                "pc": 2147487864
+            },
+            "resume": {
+                "tick": 11669500,
+                "tid": 0,
+                "sn": 45428,
+                "pc": 2147487868
+            },
+            "first_s0_read": {
+                "tick": 11669500,
+                "tid": 0,
+                "sn": 45434,
+                "pc": 2147487880
+            },
+            "next_pc": 2147487884,
+            "cold_send": 11553000,
+            "cold_response": 11602500,
+            "last_pressure_write": {
+                "tick": 11633000,
+                "tid": 0,
+                "sn": 45272,
+                "pc": 2147496496
+            },
+            "last_pressure_rename": {
+                "tick": 11629000,
+                "tid": 0,
+                "sn": 45272,
+                "pc": 2147496496,
+                "arch": 11,
+                "old": 4,
+                "new": 7,
+                "free": 3
+            },
+            "b_ret": {
+                "tick": 11633500,
+                "tid": 0,
+                "sn": 45274,
+                "pc": 2147496500
+            },
+            "warmup_committed_saves": 0,
+            "dram_commands": [
+                11559000
+            ],
+            "saves": [],
+            "loads": []
+        },
+        "int56/hw-off": {
+            "return_cycles": 493,
+            "first_read_cycles": 493,
+            "cold_wait_cycles": 99,
+            "committed_saves": 0,
+            "committed_loads": 0,
+            "elf": "build/prf-pressure/k12.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11422500,
+                "tid": 0,
+                "sn": 44114,
+                "pc": 2147487864
+            },
+            "resume": {
+                "tick": 11669000,
+                "tid": 0,
+                "sn": 45404,
+                "pc": 2147487868
+            },
+            "first_s0_read": {
+                "tick": 11669000,
+                "tid": 0,
+                "sn": 45410,
+                "pc": 2147487880
+            },
+            "next_pc": 2147487884,
+            "cold_send": 11541500,
+            "cold_response": 11591000,
+            "last_pressure_write": {
+                "tick": 11637500,
+                "tid": 0,
+                "sn": 45264,
+                "pc": 2147496496
+            },
+            "last_pressure_rename": {
+                "tick": 11634500,
+                "tid": 0,
+                "sn": 45264,
+                "pc": 2147496496,
+                "arch": 11,
+                "old": 36,
+                "new": 6,
+                "free": 2
+            },
+            "b_ret": {
+                "tick": 11637500,
+                "tid": 0,
+                "sn": 45266,
+                "pc": 2147496500
+            },
+            "warmup_committed_saves": 0,
+            "dram_commands": [
+                11547500
+            ],
+            "saves": [],
+            "loads": []
+        },
+        "int56/hw-on": {
+            "return_cycles": 481,
+            "first_read_cycles": 483,
+            "cold_wait_cycles": 99,
+            "committed_saves": 1,
+            "committed_loads": 1,
+            "elf": "build/prf-pressure/k12.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11412000,
+                "tid": 0,
+                "sn": 44154,
+                "pc": 2147487864
+            },
+            "resume": {
+                "tick": 11652500,
+                "tid": 0,
+                "sn": 45436,
+                "pc": 2147487868
+            },
+            "first_s0_read": {
+                "tick": 11653500,
+                "tid": 0,
+                "sn": 45442,
+                "pc": 2147487880
+            },
+            "next_pc": 2147487884,
+            "cold_send": 11531000,
+            "cold_response": 11580500,
+            "last_pressure_write": {
+                "tick": 11621000,
+                "tid": 0,
+                "sn": 45304,
+                "pc": 2147496496
+            },
+            "last_pressure_rename": {
+                "tick": 11618000,
+                "tid": 0,
+                "sn": 45304,
+                "pc": 2147496496,
+                "arch": 11,
+                "old": 38,
+                "new": 43,
+                "free": 1
+            },
+            "b_ret": {
+                "tick": 11621000,
+                "tid": 0,
+                "sn": 45306,
+                "pc": 2147496500
+            },
+            "warmup_committed_saves": 4,
+            "dram_commands": [
+                11537000
+            ],
+            "saves": [
+                {
+                    "request": {
+                        "tick": 11531000,
+                        "tid": 0,
+                        "sn": 45069,
+                        "owner": 45070,
+                        "pc": 2147496028,
+                        "phys": 45,
+                        "gen": 45020,
+                        "need": 1,
+                        "free": 0
+                    },
+                    "committed": true,
+                    "retire": {
+                        "tick": 11582000,
+                        "tid": 0,
+                        "sn": 45069,
+                        "owner": 45070
+                    },
+                    "owner_retire": {
+                        "tick": 11584000,
+                        "tid": 0,
+                        "sn": 45070,
+                        "pc": 2147496028
+                    },
+                    "sq": {
+                        "tick": 11532500,
+                        "tid": 0,
+                        "sn": 45069,
+                        "va": 2147528744,
+                        "data": 1025
+                    },
+                    "resident": {
+                        "tick": 11582500,
+                        "tid": 0,
+                        "sn": 45069,
+                        "owner": 45070,
+                        "arch": 8,
+                        "phys": 45,
+                        "gen": 45020,
+                        "addr": 2147528744
+                    },
+                    "release": {
+                        "tick": 11582500,
+                        "tid": 0,
+                        "save": 45069,
+                        "owner": 45070,
+                        "operands_ready": 1
+                    },
+                    "issue": {
+                        "tick": 11582500,
+                        "tid": 0,
+                        "owner": 45070,
+                        "phys": 45
+                    }
+                }
+            ],
+            "loads": [
+                {
+                    "request": {
+                        "tick": 11649500,
+                        "tid": 0,
+                        "sn": 45441,
+                        "owner": 45442,
+                        "pc": 2147487880,
+                        "arch": 8,
+                        "new": 22,
+                        "addr": 2147528744,
+                        "free": 17
+                    },
+                    "committed": true,
+                    "retire": {
+                        "tick": 11653000,
+                        "tid": 0,
+                        "sn": 45441,
+                        "owner": 45442,
+                        "arch": 8,
+                        "phys": 22,
+                        "addr": 2147528744
+                    },
+                    "owner_retire": {
+                        "tick": 11653500,
+                        "tid": 0,
+                        "sn": 45442,
+                        "pc": 2147487880
+                    },
+                    "result": {
+                        "tick": 11652000,
+                        "tid": 0,
+                        "sn": 45441,
+                        "phys": 22,
+                        "addr": 2147528744,
+                        "value": 1025
+                    },
+                    "consumer": {
+                        "tick": 11649500,
+                        "tid": 0,
+                        "sn": 45442,
+                        "src": 0,
+                        "phys": 22,
+                        "ready": 0
+                    }
+                }
+            ]
+        },
+        "int57/sw": {
+            "return_cycles": 486,
+            "first_read_cycles": 486,
+            "cold_wait_cycles": 99,
+            "committed_saves": 0,
+            "committed_loads": 0,
+            "elf": "build/prf-pressure/software/k12.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11423500,
+                "tid": 0,
+                "sn": 44092,
+                "pc": 2147487864
+            },
+            "resume": {
+                "tick": 11666500,
+                "tid": 0,
+                "sn": 45436,
+                "pc": 2147487868
+            },
+            "first_s0_read": {
+                "tick": 11666500,
+                "tid": 0,
+                "sn": 45442,
+                "pc": 2147487880
+            },
+            "next_pc": 2147487884,
+            "cold_send": 11550500,
+            "cold_response": 11600000,
+            "last_pressure_write": {
+                "tick": 11630500,
+                "tid": 0,
+                "sn": 45272,
+                "pc": 2147496496
+            },
+            "last_pressure_rename": {
+                "tick": 11625500,
+                "tid": 0,
+                "sn": 45272,
+                "pc": 2147496496,
+                "arch": 11,
+                "old": 26,
+                "new": 43,
+                "free": 1
+            },
+            "b_ret": {
+                "tick": 11630500,
+                "tid": 0,
+                "sn": 45274,
+                "pc": 2147496500
+            },
+            "warmup_committed_saves": 0,
+            "dram_commands": [
+                11556500
+            ],
+            "saves": [],
+            "loads": []
+        },
+        "int57/hw-off": {
+            "return_cycles": 481,
+            "first_read_cycles": 481,
+            "cold_wait_cycles": 99,
+            "committed_saves": 0,
+            "committed_loads": 0,
+            "elf": "build/prf-pressure/k12.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11401500,
+                "tid": 0,
+                "sn": 44090,
+                "pc": 2147487864
+            },
+            "resume": {
+                "tick": 11642000,
+                "tid": 0,
+                "sn": 45372,
+                "pc": 2147487868
+            },
+            "first_s0_read": {
+                "tick": 11642000,
+                "tid": 0,
+                "sn": 45378,
+                "pc": 2147487880
+            },
+            "next_pc": 2147487884,
+            "cold_send": 11520500,
+            "cold_response": 11570000,
+            "last_pressure_write": {
+                "tick": 11610500,
+                "tid": 0,
+                "sn": 45240,
+                "pc": 2147496496
+            },
+            "last_pressure_rename": {
+                "tick": 11607500,
+                "tid": 0,
+                "sn": 45240,
+                "pc": 2147496496,
+                "arch": 11,
+                "old": 33,
+                "new": 48,
+                "free": 1
+            },
+            "b_ret": {
+                "tick": 11610500,
+                "tid": 0,
+                "sn": 45242,
+                "pc": 2147496500
+            },
+            "warmup_committed_saves": 0,
+            "dram_commands": [
+                11526500
+            ],
+            "saves": [],
+            "loads": []
+        },
+        "int57/hw-on": {
+            "return_cycles": 480,
+            "first_read_cycles": 482,
+            "cold_wait_cycles": 99,
+            "committed_saves": 1,
+            "committed_loads": 1,
+            "elf": "build/prf-pressure/k12.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11409500,
+                "tid": 0,
+                "sn": 44178,
+                "pc": 2147487864
+            },
+            "resume": {
+                "tick": 11649500,
+                "tid": 0,
+                "sn": 45460,
+                "pc": 2147487868
+            },
+            "first_s0_read": {
+                "tick": 11650500,
+                "tid": 0,
+                "sn": 45466,
+                "pc": 2147487880
+            },
+            "next_pc": 2147487884,
+            "cold_send": 11528500,
+            "cold_response": 11578000,
+            "last_pressure_write": {
+                "tick": 11617500,
+                "tid": 0,
+                "sn": 45328,
+                "pc": 2147496496
+            },
+            "last_pressure_rename": {
+                "tick": 11615000,
+                "tid": 0,
+                "sn": 45328,
+                "pc": 2147496496,
+                "arch": 11,
+                "old": 7,
+                "new": 1,
+                "free": 0
+            },
+            "b_ret": {
+                "tick": 11618000,
+                "tid": 0,
+                "sn": 45330,
+                "pc": 2147496500
+            },
+            "warmup_committed_saves": 4,
+            "dram_commands": [
+                11534500
+            ],
+            "saves": [
+                {
+                    "request": {
+                        "tick": 11528500,
+                        "tid": 0,
+                        "sn": 45095,
+                        "owner": 45096,
+                        "pc": 2147496032,
+                        "phys": 16,
+                        "gen": 45044,
+                        "need": 1,
+                        "free": 0
+                    },
+                    "committed": true,
+                    "retire": {
+                        "tick": 11579500,
+                        "tid": 0,
+                        "sn": 45095,
+                        "owner": 45096
+                    },
+                    "owner_retire": {
+                        "tick": 11581500,
+                        "tid": 0,
+                        "sn": 45096,
+                        "pc": 2147496032
+                    },
+                    "sq": {
+                        "tick": 11530000,
+                        "tid": 0,
+                        "sn": 45095,
+                        "va": 2147528744,
+                        "data": 1025
+                    },
+                    "resident": {
+                        "tick": 11580000,
+                        "tid": 0,
+                        "sn": 45095,
+                        "owner": 45096,
+                        "arch": 8,
+                        "phys": 16,
+                        "gen": 45044,
+                        "addr": 2147528744
+                    },
+                    "release": {
+                        "tick": 11580000,
+                        "tid": 0,
+                        "save": 45095,
+                        "owner": 45096,
+                        "operands_ready": 1
+                    },
+                    "issue": {
+                        "tick": 11580000,
+                        "tid": 0,
+                        "owner": 45096,
+                        "phys": 16
+                    }
+                }
+            ],
+            "loads": [
+                {
+                    "request": {
+                        "tick": 11646500,
+                        "tid": 0,
+                        "sn": 45465,
+                        "owner": 45466,
+                        "pc": 2147487880,
+                        "arch": 8,
+                        "new": 33,
+                        "addr": 2147528744,
+                        "free": 18
+                    },
+                    "committed": true,
+                    "retire": {
+                        "tick": 11650000,
+                        "tid": 0,
+                        "sn": 45465,
+                        "owner": 45466,
+                        "arch": 8,
+                        "phys": 33,
+                        "addr": 2147528744
+                    },
+                    "owner_retire": {
+                        "tick": 11650500,
+                        "tid": 0,
+                        "sn": 45466,
+                        "pc": 2147487880
+                    },
+                    "result": {
+                        "tick": 11649000,
+                        "tid": 0,
+                        "sn": 45465,
+                        "phys": 33,
+                        "addr": 2147528744,
+                        "value": 1025
+                    },
+                    "consumer": {
+                        "tick": 11646500,
+                        "tid": 0,
+                        "sn": 45466,
+                        "src": 0,
+                        "phys": 33,
+                        "ready": 0
+                    }
+                }
+            ]
+        }
+    },
+    "dual": {
+        "int56/sw": {
+            "int_regs": 56,
+            "policy": "sw",
+            "call_to_b_ret": 351,
+            "b_ret_to_add": 111,
+            "call_to_add": 462,
+            "cold_wait": 99,
+            "saves": 0,
+            "loads": 0,
+            "elf": "build/prf-dual/sw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11407000,
+                "tid": 0,
+                "sn": 62028,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11421500,
+                "tid": 0,
+                "sn": 62055,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11582500,
+                "tid": 0,
+                "sn": 62700,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11638000,
+                "tid": 0,
+                "sn": 62724,
+                "pc": 2147487820
+            },
+            "cold_send": 11587500,
+            "cold_response": 11637000,
+            "dram_commands": [
+                11593500
+            ],
+            "prefixes": {
+                "save": [],
+                "save_injected": 0,
+                "load": [],
+                "load_injected": 0
+            }
+        },
+        "int56/off": {
+            "int_regs": 56,
+            "policy": "off",
+            "call_to_b_ret": 350,
+            "b_ret_to_add": 111,
+            "call_to_add": 461,
+            "cold_wait": 99,
+            "saves": 0,
+            "loads": 0,
+            "elf": "build/prf-dual/hw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11404500,
+                "tid": 0,
+                "sn": 61929,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11418000,
+                "tid": 0,
+                "sn": 61947,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11579500,
+                "tid": 0,
+                "sn": 62592,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11635000,
+                "tid": 0,
+                "sn": 62613,
+                "pc": 2147487820
+            },
+            "cold_send": 11584500,
+            "cold_response": 11634000,
+            "dram_commands": [
+                11590500
+            ],
+            "prefixes": {
+                "save": [],
+                "save_injected": 0,
+                "load": [],
+                "load_injected": 0
+            }
+        },
+        "int56/s0": {
+            "int_regs": 56,
+            "policy": "s0",
+            "call_to_b_ret": 350,
+            "b_ret_to_add": 111,
+            "call_to_add": 461,
+            "cold_wait": 99,
+            "saves": 1,
+            "loads": 1,
+            "elf": "build/prf-dual/hw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11403500,
+                "tid": 0,
+                "sn": 61941,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11417000,
+                "tid": 0,
+                "sn": 61959,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11578500,
+                "tid": 0,
+                "sn": 62604,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11634000,
+                "tid": 0,
+                "sn": 62625,
+                "pc": 2147487820
+            },
+            "cold_send": 11583500,
+            "cold_response": 11633000,
+            "dram_commands": [
+                11589500
+            ],
+            "prefixes": {
+                "save": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11419500,
+                            "tid": 0,
+                            "sn": 62060,
+                            "owner": 62061,
+                            "pc": 2147496072,
+                            "phys": 35,
+                            "gen": 61950,
+                            "need": 1,
+                            "free": 0
+                        },
+                        "retired": {
+                            "tick": 11477500,
+                            "tid": 0,
+                            "sn": 62060,
+                            "owner": 62061
+                        },
+                        "sq": {
+                            "tick": 11421000,
+                            "tid": 0,
+                            "sn": 62060,
+                            "va": 2147528744,
+                            "data": 1025
+                        },
+                        "permit": {
+                            "tick": 11478000,
+                            "tid": 0,
+                            "save": 62060,
+                            "owner": 62061,
+                            "operands_ready": 1
+                        },
+                        "issue": {
+                            "tick": 11478000,
+                            "tid": 0,
+                            "owner": 62061,
+                            "phys": 35
+                        }
+                    }
+                ],
+                "save_injected": 1,
+                "load": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11583000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "pc": 2147487820,
+                            "arch": 8,
+                            "new": 10,
+                            "addr": 2147528744,
+                            "free": 20
+                        },
+                        "retired": {
+                            "tick": 11634000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "arch": 8,
+                            "phys": 10,
+                            "addr": 2147528744
+                        },
+                        "result": {
+                            "tick": 11586000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "phys": 10,
+                            "addr": 2147528744,
+                            "value": 1025
+                        }
+                    }
+                ],
+                "load_injected": 1
+            }
+        },
+        "int56/s01": {
+            "int_regs": 56,
+            "policy": "s01",
+            "call_to_b_ret": 349,
+            "b_ret_to_add": 111,
+            "call_to_add": 460,
+            "cold_wait": 99,
+            "saves": 2,
+            "loads": 2,
+            "elf": "build/prf-dual/hw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11402500,
+                "tid": 0,
+                "sn": 61941,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11416000,
+                "tid": 0,
+                "sn": 61959,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11577000,
+                "tid": 0,
+                "sn": 62604,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11632500,
+                "tid": 0,
+                "sn": 62625,
+                "pc": 2147487820
+            },
+            "cold_send": 11582000,
+            "cold_response": 11631500,
+            "dram_commands": [
+                11588000
+            ],
+            "prefixes": {
+                "save": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11418500,
+                            "tid": 0,
+                            "sn": 62060,
+                            "owner": 62061,
+                            "pc": 2147496072,
+                            "phys": 49,
+                            "gen": 61950,
+                            "need": 1,
+                            "free": 0
+                        },
+                        "retired": {
+                            "tick": 11476500,
+                            "tid": 0,
+                            "sn": 62060,
+                            "owner": 62061
+                        },
+                        "sq": {
+                            "tick": 11420000,
+                            "tid": 0,
+                            "sn": 62060,
+                            "va": 2147528744,
+                            "data": 1025
+                        },
+                        "permit": {
+                            "tick": 11477000,
+                            "tid": 0,
+                            "save": 62060,
+                            "owner": 62061,
+                            "operands_ready": 1
+                        },
+                        "issue": {
+                            "tick": 11477000,
+                            "tid": 0,
+                            "owner": 62061,
+                            "phys": 49
+                        }
+                    },
+                    {
+                        "arch": 9,
+                        "slot": 2147528752,
+                        "request": {
+                            "tick": 11481000,
+                            "tid": 0,
+                            "sn": 62144,
+                            "owner": 62145,
+                            "pc": 2147496184,
+                            "phys": 1,
+                            "gen": 61950,
+                            "need": 1,
+                            "free": 0
+                        },
+                        "retired": {
+                            "tick": 11485500,
+                            "tid": 0,
+                            "sn": 62144,
+                            "owner": 62145
+                        },
+                        "sq": {
+                            "tick": 11482500,
+                            "tid": 0,
+                            "sn": 62144,
+                            "va": 2147528752,
+                            "data": 1026
+                        },
+                        "permit": {
+                            "tick": 11486000,
+                            "tid": 0,
+                            "save": 62144,
+                            "owner": 62145,
+                            "operands_ready": 1
+                        },
+                        "issue": {
+                            "tick": 11486000,
+                            "tid": 0,
+                            "owner": 62145,
+                            "phys": 1
+                        }
+                    }
+                ],
+                "save_injected": 2,
+                "load": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11581500,
+                            "tid": 0,
+                            "sn": 62623,
+                            "owner": 62625,
+                            "pc": 2147487820,
+                            "arch": 8,
+                            "new": 43,
+                            "addr": 2147528744,
+                            "free": 21
+                        },
+                        "retired": {
+                            "tick": 11632500,
+                            "tid": 0,
+                            "sn": 62623,
+                            "owner": 62625,
+                            "arch": 8,
+                            "phys": 43,
+                            "addr": 2147528744
+                        },
+                        "result": {
+                            "tick": 11584500,
+                            "tid": 0,
+                            "sn": 62623,
+                            "phys": 43,
+                            "addr": 2147528744,
+                            "value": 1025
+                        }
+                    },
+                    {
+                        "arch": 9,
+                        "slot": 2147528752,
+                        "request": {
+                            "tick": 11581500,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "pc": 2147487820,
+                            "arch": 9,
+                            "new": 28,
+                            "addr": 2147528752,
+                            "free": 20
+                        },
+                        "retired": {
+                            "tick": 11632500,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "arch": 9,
+                            "phys": 28,
+                            "addr": 2147528752
+                        },
+                        "result": {
+                            "tick": 11585000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "phys": 28,
+                            "addr": 2147528752,
+                            "value": 1026
+                        }
+                    }
+                ],
+                "load_injected": 2
+            }
+        },
+        "int57/sw": {
+            "int_regs": 57,
+            "policy": "sw",
+            "call_to_b_ret": 348,
+            "b_ret_to_add": 111,
+            "call_to_add": 459,
+            "cold_wait": 99,
+            "saves": 0,
+            "loads": 0,
+            "elf": "build/prf-dual/sw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11399500,
+                "tid": 0,
+                "sn": 62028,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11414000,
+                "tid": 0,
+                "sn": 62055,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11573500,
+                "tid": 0,
+                "sn": 62700,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11629000,
+                "tid": 0,
+                "sn": 62724,
+                "pc": 2147487820
+            },
+            "cold_send": 11578500,
+            "cold_response": 11628000,
+            "dram_commands": [
+                11584500
+            ],
+            "prefixes": {
+                "save": [],
+                "save_injected": 0,
+                "load": [],
+                "load_injected": 0
+            }
+        },
+        "int57/off": {
+            "int_regs": 57,
+            "policy": "off",
+            "call_to_b_ret": 350,
+            "b_ret_to_add": 111,
+            "call_to_add": 461,
+            "cold_wait": 99,
+            "saves": 0,
+            "loads": 0,
+            "elf": "build/prf-dual/hw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11401000,
+                "tid": 0,
+                "sn": 61932,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11414500,
+                "tid": 0,
+                "sn": 61950,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11576000,
+                "tid": 0,
+                "sn": 62595,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11631500,
+                "tid": 0,
+                "sn": 62616,
+                "pc": 2147487820
+            },
+            "cold_send": 11581000,
+            "cold_response": 11630500,
+            "dram_commands": [
+                11587000
+            ],
+            "prefixes": {
+                "save": [],
+                "save_injected": 0,
+                "load": [],
+                "load_injected": 0
+            }
+        },
+        "int57/s0": {
+            "int_regs": 57,
+            "policy": "s0",
+            "call_to_b_ret": 349,
+            "b_ret_to_add": 111,
+            "call_to_add": 460,
+            "cold_wait": 99,
+            "saves": 1,
+            "loads": 1,
+            "elf": "build/prf-dual/hw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11400000,
+                "tid": 0,
+                "sn": 61941,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11413500,
+                "tid": 0,
+                "sn": 61959,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11574500,
+                "tid": 0,
+                "sn": 62604,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11630000,
+                "tid": 0,
+                "sn": 62625,
+                "pc": 2147487820
+            },
+            "cold_send": 11579500,
+            "cold_response": 11629000,
+            "dram_commands": [
+                11585500
+            ],
+            "prefixes": {
+                "save": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11416000,
+                            "tid": 0,
+                            "sn": 62063,
+                            "owner": 62064,
+                            "pc": 2147496076,
+                            "phys": 9,
+                            "gen": 61950,
+                            "need": 1,
+                            "free": 0
+                        },
+                        "retired": {
+                            "tick": 11474000,
+                            "tid": 0,
+                            "sn": 62063,
+                            "owner": 62064
+                        },
+                        "sq": {
+                            "tick": 11417500,
+                            "tid": 0,
+                            "sn": 62063,
+                            "va": 2147528744,
+                            "data": 1025
+                        },
+                        "permit": {
+                            "tick": 11474500,
+                            "tid": 0,
+                            "save": 62063,
+                            "owner": 62064,
+                            "operands_ready": 1
+                        },
+                        "issue": {
+                            "tick": 11474500,
+                            "tid": 0,
+                            "owner": 62064,
+                            "phys": 9
+                        }
+                    }
+                ],
+                "save_injected": 1,
+                "load": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11579000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "pc": 2147487820,
+                            "arch": 8,
+                            "new": 13,
+                            "addr": 2147528744,
+                            "free": 21
+                        },
+                        "retired": {
+                            "tick": 11630000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "arch": 8,
+                            "phys": 13,
+                            "addr": 2147528744
+                        },
+                        "result": {
+                            "tick": 11582000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "phys": 13,
+                            "addr": 2147528744,
+                            "value": 1025
+                        }
+                    }
+                ],
+                "load_injected": 1
+            }
+        },
+        "int57/s01": {
+            "int_regs": 57,
+            "policy": "s01",
+            "call_to_b_ret": 347,
+            "b_ret_to_add": 111,
+            "call_to_add": 458,
+            "cold_wait": 99,
+            "saves": 2,
+            "loads": 2,
+            "elf": "build/prf-dual/hw.elf",
+            "ticks_per_cycle": 500,
+            "call": {
+                "tick": 11397500,
+                "tid": 0,
+                "sn": 61941,
+                "pc": 2147487816
+            },
+            "entry": {
+                "tick": 11411000,
+                "tid": 0,
+                "sn": 61959,
+                "pc": 2147495936
+            },
+            "b_ret": {
+                "tick": 11571000,
+                "tid": 0,
+                "sn": 62604,
+                "pc": 2147496796
+            },
+            "add": {
+                "tick": 11626500,
+                "tid": 0,
+                "sn": 62625,
+                "pc": 2147487820
+            },
+            "cold_send": 11576000,
+            "cold_response": 11625500,
+            "dram_commands": [
+                11582000
+            ],
+            "prefixes": {
+                "save": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11413500,
+                            "tid": 0,
+                            "sn": 62063,
+                            "owner": 62064,
+                            "pc": 2147496076,
+                            "phys": 53,
+                            "gen": 61950,
+                            "need": 1,
+                            "free": 0
+                        },
+                        "retired": {
+                            "tick": 11471500,
+                            "tid": 0,
+                            "sn": 62063,
+                            "owner": 62064
+                        },
+                        "sq": {
+                            "tick": 11415000,
+                            "tid": 0,
+                            "sn": 62063,
+                            "va": 2147528744,
+                            "data": 1025
+                        },
+                        "permit": {
+                            "tick": 11472000,
+                            "tid": 0,
+                            "save": 62063,
+                            "owner": 62064,
+                            "operands_ready": 1
+                        },
+                        "issue": {
+                            "tick": 11472000,
+                            "tid": 0,
+                            "owner": 62064,
+                            "phys": 53
+                        }
+                    },
+                    {
+                        "arch": 9,
+                        "slot": 2147528752,
+                        "request": {
+                            "tick": 11475500,
+                            "tid": 0,
+                            "sn": 62147,
+                            "owner": 62148,
+                            "pc": 2147496188,
+                            "phys": 12,
+                            "gen": 61950,
+                            "need": 1,
+                            "free": 0
+                        },
+                        "retired": {
+                            "tick": 11480500,
+                            "tid": 0,
+                            "sn": 62147,
+                            "owner": 62148
+                        },
+                        "sq": {
+                            "tick": 11477000,
+                            "tid": 0,
+                            "sn": 62147,
+                            "va": 2147528752,
+                            "data": 1026
+                        },
+                        "permit": {
+                            "tick": 11481000,
+                            "tid": 0,
+                            "save": 62147,
+                            "owner": 62148,
+                            "operands_ready": 1
+                        },
+                        "issue": {
+                            "tick": 11481000,
+                            "tid": 0,
+                            "owner": 62148,
+                            "phys": 12
+                        }
+                    }
+                ],
+                "save_injected": 2,
+                "load": [
+                    {
+                        "arch": 8,
+                        "slot": 2147528744,
+                        "request": {
+                            "tick": 11575500,
+                            "tid": 0,
+                            "sn": 62623,
+                            "owner": 62625,
+                            "pc": 2147487820,
+                            "arch": 8,
+                            "new": 51,
+                            "addr": 2147528744,
+                            "free": 22
+                        },
+                        "retired": {
+                            "tick": 11626500,
+                            "tid": 0,
+                            "sn": 62623,
+                            "owner": 62625,
+                            "arch": 8,
+                            "phys": 51,
+                            "addr": 2147528744
+                        },
+                        "result": {
+                            "tick": 11578500,
+                            "tid": 0,
+                            "sn": 62623,
+                            "phys": 51,
+                            "addr": 2147528744,
+                            "value": 1025
+                        }
+                    },
+                    {
+                        "arch": 9,
+                        "slot": 2147528752,
+                        "request": {
+                            "tick": 11575500,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "pc": 2147487820,
+                            "arch": 9,
+                            "new": 33,
+                            "addr": 2147528752,
+                            "free": 21
+                        },
+                        "retired": {
+                            "tick": 11626500,
+                            "tid": 0,
+                            "sn": 62624,
+                            "owner": 62625,
+                            "arch": 9,
+                            "phys": 33,
+                            "addr": 2147528752
+                        },
+                        "result": {
+                            "tick": 11579000,
+                            "tid": 0,
+                            "sn": 62624,
+                            "phys": 33,
+                            "addr": 2147528752,
+                            "value": 1026
+                        }
+                    }
+                ],
+                "load_injected": 2
+            }
+        }
+    }
+}

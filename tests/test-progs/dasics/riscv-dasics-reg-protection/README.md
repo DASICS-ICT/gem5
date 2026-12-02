@@ -6,6 +6,7 @@
 - [2026-11-22 · 硬件辅助调用门的周期收益与 B 改写 0、1、6、12 个 s 寄存器的影响](experiments/2026-11-22-proreg-roi.md)
 - [2026-11-23 · 仅 G 与 G+F 调用门的配对测量：浮点保护的额外收益](experiments/2026-11-23-proreg-gf-roi.md)
 - [2026-11-26 至 12-01 · 整数物理寄存器压力：调用收益反转、单个旧映射的代价与真实 strtok 的余量](experiments/2026-11-28-integer-prf-pressure.md)
+- [2026-12-02 · 借出 s0、s1 的物理寄存器：双源恢复与第二个借号的收益](experiments/2026-12-02-register-borrowing.md)
 
 ## 测试范围
 
