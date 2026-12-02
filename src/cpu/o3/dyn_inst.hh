@@ -100,6 +100,7 @@ class DynInst : public ExecContext, public RefCounted
         RegId archReg;
         PhysRegIdPtr physReg;
         bool unreadable;
+        Addr slotAddr; // Valid when physReg is null.
     };
 #endif
 
@@ -163,8 +164,8 @@ class DynInst : public ExecContext, public RefCounted
     // Retain it while translation or a retry reuses the same memory request.
     Fault memAccessFault = NoFault;
 
-    // The borrower must not overwrite its borrowed register while the
-    // older SAVE still needs it. The probe only releases it on squash.
+    // Borrow identity survives the issue permission granted by SAVE.
+    bool isDasicsSaveBorrower = false;
     bool waitingForDasicsSave = false;
 #endif // USE_DASICS
 
@@ -521,10 +522,11 @@ class DynInst : public ExecContext, public RefCounted
 #if USE_DASICS
     void
     addRegMappingUpdate(const RegId &arch_reg, PhysRegIdPtr phys_reg,
-                        bool unreadable)
+                        bool unreadable, Addr slot_addr = 0)
     {
-        assert(phys_reg && phys_reg->is(arch_reg.classValue()));
-        regMappingUpdates.push_back({arch_reg, phys_reg, unreadable});
+        assert(!phys_reg || phys_reg->is(arch_reg.classValue()));
+        regMappingUpdates.push_back(
+            {arch_reg, phys_reg, unreadable, slot_addr});
     }
 
     const std::vector<RegMappingUpdate> &

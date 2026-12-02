@@ -518,6 +518,9 @@ InstructionQueue::resetState()
     //Initialize thread IQ counts
     for (ThreadID tid = 0; tid < MaxThreads; tid++) {
         instList[tid].clear();
+#if USE_DASICS
+        dasicsSave[tid] = {};
+#endif
     }
 
     // Initialize the number of free IQ entries.
@@ -580,8 +583,12 @@ InstructionQueue::isDrained() const
     bool drained = dependGraph.empty() &&
                    instsToExecute.empty() &&
                    wbOutstanding == 0;
-    for (ThreadID tid = 0; tid < numThreads; ++tid)
+    for (ThreadID tid = 0; tid < numThreads; ++tid) {
         drained = drained && memDepUnit[tid].isDrained();
+#if USE_DASICS
+        drained = drained && !dasicsSave[tid].owner;
+#endif
+    }
 
     return drained;
 }
@@ -777,7 +784,16 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
     addToProducers(new_inst);
 
 #if USE_DASICS
-    if (new_inst->waitingForDasicsSave) {
+    if (new_inst->isDasicsSave()) {
+        auto &dep = dasicsSave[new_inst->threadNumber];
+        panic_if(dep.owner, "DASICS SAVE overlaps owner %llu", dep.owner);
+        dep.owner = new_inst->seqNum + 1;
+    } else if (new_inst->isDasicsSaveBorrower) {
+        auto &dep = dasicsSave[new_inst->threadNumber];
+        panic_if(dep.owner != new_inst->seqNum || dep.borrower ||
+                     !new_inst->waitingForDasicsSave,
+                 "Unexpected DASICS SAVE borrower %llu", new_inst->seqNum);
+        dep.borrower = new_inst;
         DPRINTF(O3RegPressure,
                 "PRF borrow-wait tid=%u owner=%llu "
                 "operands_ready=%u\n",
@@ -1077,6 +1093,15 @@ InstructionQueue::scheduleReadyInsts()
             }
 
             issuing_inst->setIssued();
+#if USE_DASICS
+            if (issuing_inst->isDasicsSaveBorrower) {
+                assert(!issuing_inst->waitingForDasicsSave);
+                DPRINTF(O3RegPressure,
+                        "PRF borrow-issue tid=%u owner=%llu phys=%u\n", tid,
+                        issuing_inst->seqNum,
+                        issuing_inst->renamedDestIdx(0)->index());
+            }
+#endif
             ++total_issued;
 
 #if TRACING_ON
@@ -1414,6 +1439,11 @@ InstructionQueue::squash(ThreadID tid)
     squashedSeqNum[tid] = fromCommit->commitInfo[tid].doneSeqNum;
 
     doSquash(tid);
+#if USE_DASICS
+    if (dasicsSave[tid].owner > squashedSeqNum[tid]) {
+        dasicsSave[tid] = {};
+    }
+#endif
 
     // Also tell the memory dependence unit to squash.
     memDepUnit[tid].squash(squashedSeqNum[tid], tid);
@@ -1554,8 +1584,11 @@ InstructionQueue::doSquash(ThreadID tid)
             assert(dependGraph.empty(dest_reg->flatIndex()));
             dependGraph.clearInst(dest_reg->flatIndex());
 #if USE_DASICS
-            // A squashed borrower never overwrote the already-ready value.
-            if (squashed_inst->waitingForDasicsSave) {
+            // Until SAVE retires, the protected mapping still owns the
+            // old, ready value. After retirement P is an ordinary dest.
+            const auto &dep = dasicsSave[tid];
+            if (squashed_inst->isDasicsSaveBorrower &&
+                dep.owner == squashed_inst->seqNum && !dep.retired) {
                 regScoreboard[dest_reg->flatIndex()] = true;
             }
 #endif
@@ -1654,14 +1687,44 @@ InstructionQueue::addToProducers(const DynInstPtr &new_inst)
     }
 }
 
+#if USE_DASICS
+void
+InstructionQueue::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
+{
+    auto &dep = dasicsSave[tid];
+    if (dep.owner != save_sn + 1) {
+        return; // A squash discarded the borrower but preserved SAVE.
+    }
+
+    assert(!dep.retired);
+    dep.retired = true;
+    const auto &commit = fromCommit->commitInfo[tid];
+    if (dep.borrower && !(commit.squash && dep.owner > commit.doneSeqNum)) {
+        // addIfReady consumes the dependency and clears its pointer.
+        DynInstPtr borrower = dep.borrower;
+        addIfReady(borrower);
+    }
+}
+#endif
+
 void
 InstructionQueue::addIfReady(const DynInstPtr &inst)
 {
 #if USE_DASICS
-    // The isolated probe only exercises rollback before the SAVE retires.
-    // A ready source must not release the borrower to overwrite its target.
     if (inst->waitingForDasicsSave) {
-        return;
+        auto &dep = dasicsSave[inst->threadNumber];
+        if (inst->isSquashed() || !dep.retired || dep.owner != inst->seqNum) {
+            return;
+        }
+        assert(dep.borrower == inst);
+
+        DPRINTF(O3RegPressure,
+                "PRF borrow-release tid=%u save=%llu owner=%llu "
+                "operands_ready=%u\n",
+                inst->threadNumber, dep.owner - 1, dep.owner,
+                inst->readyToIssue());
+        inst->waitingForDasicsSave = false;
+        dep = {};
     }
 #endif
     // If the instruction now has all of its source registers

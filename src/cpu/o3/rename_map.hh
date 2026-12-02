@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "arch/generic/isa.hh"
+#include "base/logging.hh"
 #include "config/use_dasics.hh"
 #include "cpu/o3/dyn_inst_ptr.hh"
 #include "cpu/o3/free_list.hh"
@@ -202,6 +203,11 @@ class UnifiedRenameMap
      */
     PhysRegFile *regFile;
 
+#if USE_DASICS
+    // Valid only while this map's s0 entry names context memory.
+    Addr s0SlotAddr = 0;
+#endif
+
   public:
 
     typedef SimpleRenameMap::RenameInfo RenameInfo;
@@ -244,15 +250,9 @@ class UnifiedRenameMap
         return renameMaps[arch_reg.classValue()].rename(arch_reg);
     }
 
-    /**
-     * Look up the physical register mapped to an architectural register.
-     * This version takes a flattened architectural register id
-     * and calls the appropriate class-specific rename table.
-     * @param arch_reg The architectural register to look up.
-     * @return The physical register it is currently mapped to.
-     */
+    /** Read a mapping for history or protection, without reading its data. */
     PhysRegIdPtr
-    lookup(const RegId& arch_reg) const
+    savedMapping(const RegId &arch_reg) const
     {
         auto reg_class = arch_reg.classValue();
         if (reg_class == InvalidRegClass) {
@@ -265,7 +265,57 @@ class UnifiedRenameMap
         return renameMaps[reg_class].lookup(arch_reg);
     }
 
+    /** Look up the physical register backing an architectural register. */
+    PhysRegIdPtr
+    lookup(const RegId &arch_reg) const
+    {
+        const auto phys = savedMapping(arch_reg);
 #if USE_DASICS
+        panic_if(!phys,
+                 "Reading DASICS context-backed %s%u at %#x "
+                 "requires an automatic LOAD",
+                 arch_reg.className(), arch_reg.index(), s0SlotAddr);
+#endif
+        return phys;
+    }
+
+#if USE_DASICS
+    static constexpr RegIndex DasicsS0 = 8;
+
+    /** A null integer x8 mapping names its saved context slot. */
+    bool
+    isContextSlot(const RegId &reg) const
+    {
+        return reg.is(IntRegClass) && reg.index() == DasicsS0 &&
+               !renameMaps[IntRegClass].lookup(reg);
+    }
+
+    void
+    setContextSlot(const RegId &reg, Addr slot_addr)
+    {
+        assert(reg.is(IntRegClass) && reg.index() == DasicsS0);
+        renameMaps[IntRegClass].setEntry(reg, nullptr);
+        s0SlotAddr = slot_addr;
+    }
+
+    /** The SAVE address is meaningful only for a context-backed mapping. */
+    Addr
+    savedSlotAddr(const RegId &reg) const
+    {
+        return isContextSlot(reg) ? s0SlotAddr : 0;
+    }
+
+    /** Reinstall a protection or history entry with its original backing. */
+    void
+    setSavedMapping(const RegId &reg, PhysRegIdPtr phys, Addr slot_addr)
+    {
+        if (phys) {
+            setEntry(reg, phys);
+        } else {
+            setContextSlot(reg, slot_addr);
+        }
+    }
+
     /** Bind a held, unpinned integer register to the probe's destination. */
     RenameInfo borrowIntReg(const RegId &reg, PhysRegIdPtr held);
 
@@ -307,7 +357,7 @@ class UnifiedRenameMap
     void
     setEntry(const RegId& arch_reg, PhysRegIdPtr phys_reg)
     {
-        assert(phys_reg->is(arch_reg.classValue()));
+        assert(phys_reg && phys_reg->is(arch_reg.classValue()));
         if (!arch_reg.isRenameable()) {
             // Misc registers do not actually rename, so don't change
             // their mappings.  We end up here when a commit or squash

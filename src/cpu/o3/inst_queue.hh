@@ -49,6 +49,7 @@
 
 #include "base/statistics.hh"
 #include "base/types.hh"
+#include "config/use_dasics.hh"
 #include "cpu/inst_seq.hh"
 #include "cpu/o3/comm.hh"
 #include "cpu/o3/dep_graph.hh"
@@ -374,6 +375,11 @@ class InstructionQueue
      */
     void squash(ThreadID tid);
 
+#if USE_DASICS
+    /** Deliver a successful SAVE retirement to its dynamic borrower. */
+    void retireDasicsSave(ThreadID tid, InstSeqNum save_sn);
+#endif
+
     /** Returns the number of used entries for a thread. */
     unsigned getCount(ThreadID tid) const;
 
@@ -425,6 +431,19 @@ class InstructionQueue
 
     /** List of all the instructions in the IQ (some of which may be issued). */
     std::list<DynInstPtr> instList[MaxThreads];
+
+#if USE_DASICS
+    // SAVE dispatch reserves the immediately following dynamic sequence
+    // number. Retirement and borrower dispatch may reach the IQ in either
+    // order. A squash of the owner cancels both halves of the rendezvous.
+    struct DasicsSaveDependency
+    {
+        InstSeqNum owner = 0;
+        DynInstPtr borrower;
+        bool retired = false;
+    };
+    DasicsSaveDependency dasicsSave[MaxThreads];
+#endif
 
     /** List of instructions that are ready to be executed. */
     std::list<DynInstPtr> instsToExecute;

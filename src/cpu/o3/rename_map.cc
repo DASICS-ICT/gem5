@@ -86,7 +86,7 @@ SimpleRenameMap::rename(const RegId& arch_reg)
 
     if (arch_reg.is(InvalidRegClass)) {
         assert(prev_reg->is(InvalidRegClass));
-    } else if (prev_reg->getNumPinnedWrites() > 0) {
+    } else if (prev_reg && prev_reg->getNumPinnedWrites() > 0) {
         // Do not rename if the register is pinned
         assert(arch_reg.getNumPinnedWrites() == 0);  // Prevent pinning the
                                                      // same register twice
@@ -110,8 +110,9 @@ SimpleRenameMap::rename(const RegId& arch_reg)
             "Renamed reg %d to physical reg %d (%d) old mapping was"
             " %d (%d)\n",
             arch_reg, result.newPhysReg->flatIndex(),
-            result.newPhysReg->flatIndex(), prev_reg->flatIndex(),
-            prev_reg->flatIndex());
+            result.newPhysReg->flatIndex(),
+            prev_reg ? int(prev_reg->flatIndex()) : -1,
+            prev_reg ? int(prev_reg->flatIndex()) : -1);
 
     return result;
 }
@@ -123,7 +124,7 @@ UnifiedRenameMap::RenameInfo
 UnifiedRenameMap::borrowIntReg(const RegId &reg, PhysRegIdPtr held)
 {
     assert(reg.is(IntRegClass) && reg.getNumPinnedWrites() == 0);
-    assert(held->isReclaimBlocked() && !held->isPinned());
+    assert(!held->isPinned());
     assert(held->getNumPinnedWritesToComplete() == 0);
     RenameInfo result{held, lookup(reg), isRegUnreadable(reg)};
     assert(result.prevPhysReg != held &&

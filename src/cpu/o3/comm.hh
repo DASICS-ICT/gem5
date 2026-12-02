@@ -47,6 +47,7 @@
 
 #include "arch/generic/pcstate.hh"
 #include "base/types.hh"
+#include "config/use_dasics.hh"
 #include "cpu/inst_seq.hh"
 #include "cpu/o3/dyn_inst_ptr.hh"
 #include "cpu/o3/limits.hh"
@@ -200,6 +201,11 @@ struct TimeStruct
         /// squashed.  Similar to having a single bus that broadcasts the
         /// retired or squashed sequence number.
         InstSeqNum doneSeqNum = 0; // *F, I
+#if USE_DASICS
+        // Only a successfully retired SAVE publishes its effective address.
+        InstSeqNum dasicsSaveRetired = 0;
+        Addr dasicsSaveAddr = 0;
+#endif
 
         /// Tell Rename how many free entries it has in the ROB
         unsigned freeROBEntries = 0; // *R

@@ -765,6 +765,11 @@ IEW::checkStall(ThreadID tid)
 void
 IEW::checkSignalsAndUpdate(ThreadID tid)
 {
+#if USE_DASICS
+    if (const auto save_sn = fromCommit->commitInfo[tid].dasicsSaveRetired) {
+        instQueue.retireDasicsSave(tid, save_sn);
+    }
+#endif
     // Check if there's a squash signal, squash if there is
     // Check stall signals, block if there is.
     // If status was Blocked

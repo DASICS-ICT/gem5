@@ -1021,6 +1021,22 @@ Commit::commitInsts()
                 // Set the doneSeqNum to the youngest committed instruction.
                 toIEW->commitInfo[tid].doneSeqNum = head_inst->seqNum;
 
+#if USE_DASICS
+                if (head_inst->isDasicsSave()) {
+                    // Keep the guest at the borrower's PC. The retired
+                    // store can drain independently through the ordinary SQ.
+                    assert(head_inst->effAddrValid());
+                    auto &feedback = toIEW->commitInfo[tid];
+                    assert(!feedback.dasicsSaveRetired);
+                    feedback.dasicsSaveRetired = head_inst->seqNum;
+                    feedback.dasicsSaveAddr = head_inst->effAddr;
+                    lastCommitedSeqNum[tid] = head_inst->seqNum;
+                    DPRINTF(O3RegPressure,
+                            "PRF save-retire tid=%u sn=%llu owner=%llu\n", tid,
+                            head_inst->seqNum, head_inst->seqNum + 1);
+                    continue;
+                }
+#endif
                 if (tid == 0)
                     canHandleInterrupts = !head_inst->isDelayedCommit();
 
@@ -1123,12 +1139,6 @@ bool
 Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
 {
     assert(head_inst);
-#if USE_DASICS
-    fatal_if(head_inst->isDasicsSave(),
-             "DASICS SAVE probe reached retirement; only squash is supported "
-             "(tid=%u, sn=%llu)",
-             head_inst->threadNumber, head_inst->seqNum);
-#endif
 
     ThreadID tid = head_inst->threadNumber;
 
@@ -1281,6 +1291,13 @@ Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
     for (int i = 0; i < head_inst->numDestRegs(); i++) {
         const auto &arch_reg = head_inst->flattenedDestIdx(i);
         const auto phys_reg = head_inst->renamedDestIdx(i);
+#if USE_DASICS
+        if (renameMap[tid]->isContextSlot(arch_reg)) {
+            DPRINTF(O3RegPressure,
+                    "PRF slot-overwrite tid=%u sn=%llu arch=%u new=%u\n", tid,
+                    head_inst->seqNum, arch_reg.index(), phys_reg->index());
+        }
+#endif
         renameMap[tid]->setEntry(arch_reg, phys_reg);
 #if USE_DASICS
         // A new destination mapping exposes the instruction's result.
@@ -1293,7 +1310,15 @@ Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
 
 #if USE_DASICS
     for (const auto &mapping : head_inst->getRegMappingUpdates()) {
-        renameMap[tid]->setEntry(mapping.archReg, mapping.physReg);
+        if (mapping.physReg) {
+            renameMap[tid]->setEntry(mapping.archReg, mapping.physReg);
+        } else {
+            renameMap[tid]->setContextSlot(mapping.archReg, mapping.slotAddr);
+            DPRINTF(O3RegPressure,
+                    "PRF slot-commit tid=%u sn=%llu arch=%u addr=%#x\n", tid,
+                    head_inst->seqNum, mapping.archReg.index(),
+                    mapping.slotAddr);
+        }
         renameMap[tid]->setRegUnreadable(mapping.archReg, mapping.unreadable);
     }
 #endif

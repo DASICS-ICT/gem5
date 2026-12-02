@@ -446,15 +446,23 @@ Rename::squash(const InstSeqNum &squash_seq_num, ThreadID tid)
 
     doSquash(squash_seq_num, tid);
 #if USE_DASICS
-    if (saveProbe.owner > squash_seq_num) {
-        panic_if(squash_seq_num == saveProbe.owner - 1,
-                 "The DASICS SAVE probe requires a squash older than SAVE");
+    if (saveProbe.save > squash_seq_num) {
+        assert(!saveProbe.retired);
         DPRINTF(O3RegPressure,
                 "PRF save-cancel tid=%u sn=%llu owner=%llu phys=%u "
                 "gen=%llu boundary=%llu\n",
-                tid, saveProbe.owner - 1, saveProbe.owner,
-                saveProbe.phys->index(), saveProbe.generation, squash_seq_num);
+                tid, saveProbe.save, saveProbe.owner, saveProbe.phys->index(),
+                saveProbe.generation, squash_seq_num);
+        saveProbe.save = 0;
         saveProbe.owner = 0;
+    } else if (saveProbe.owner > squash_seq_num) {
+        // The surviving SAVE still owns its source until retirement. Once
+        // accepted, there is no surviving destination that can own P.
+        saveProbe.owner = 0;
+        if (saveProbe.retired) {
+            freeingInProgress[tid].push_back(saveProbe.phys);
+            saveProbe = {};
+        }
     }
 #endif
 }
@@ -476,6 +484,13 @@ Rename::tick()
     for (ThreadID tid : *activeThreads) {
         DPRINTF(Rename, "Processing [tid:%i]\n", tid);
 
+#if USE_DASICS
+        if (const auto save_sn =
+                fromCommit->commitInfo[tid].dasicsSaveRetired) {
+            retireDasicsSave(tid, save_sn,
+                             fromCommit->commitInfo[tid].dasicsSaveAddr);
+        }
+#endif
         status_change = checkSignalsAndUpdate(tid) || status_change;
 
         rename(status_change, tid);
@@ -717,6 +732,16 @@ Rename::renameInsts(ThreadID tid)
         // Check here to make sure there are enough destination registers
         // to rename to.  Otherwise block.
 #if USE_DASICS
+        if (saveProbe.save && !saveProbe.retired &&
+            inst->staticInst->restoresProtectedRegs()) {
+            DPRINTF(O3RegPressure,
+                    "PRF leave-wait tid=%u sn=%llu "
+                    "save=%llu owner=%llu gen=%llu\n",
+                    tid, inst->seqNum, saveProbe.save, saveProbe.owner,
+                    saveProbe.generation);
+            insts_to_rename.push_front(inst);
+            break;
+        }
         const bool reserved =
             saveProbe.owner && saveProbe.owner == inst->seqNum;
 #else
@@ -743,6 +768,7 @@ Rename::renameInsts(ThreadID tid)
                 }
                 const auto save = cpu->makeDasicsSave(inst, saveProbe.phys);
                 save->markSrcRegReady(0);
+                saveProbe.save = save->seqNum;
                 saveProbe.owner = inst->seqNum;
                 DPRINTF(O3RegPressure,
                         "PRF save-inject tid=%u sn=%llu owner=%llu pc=0x%x "
@@ -816,6 +842,9 @@ Rename::renameInsts(ThreadID tid)
 
 #if USE_DASICS
         handleDasicsRename(inst, tid);
+        inst->isDasicsSaveBorrower = reserved;
+        // IQ consumes its own retirement feedback, even if it arrived before
+        // this owner was renamed or dispatched.
         inst->waitingForDasicsSave = reserved;
 #endif
         renameSrcRegs(inst, inst->threadNumber);
@@ -1015,8 +1044,9 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
                 "number %llu (archReg: %d (%s), newPhysReg: %d, "
                 "prevPhysReg: %d).\n",
                 tid, hb_it->instSeqNum, hb_it->archReg.index(),
-                hb_it->archReg.className(), hb_it->newPhysReg->index(),
-                hb_it->prevPhysReg->index());
+                hb_it->archReg.className(),
+                hb_it->newPhysReg ? int(hb_it->newPhysReg->index()) : -1,
+                hb_it->prevPhysReg ? int(hb_it->prevPhysReg->index()) : -1);
 
         ++stats.undoneMaps;
 #if USE_DASICS
@@ -1024,13 +1054,15 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
         if (hb_it->renameKind != RenameKind::Normal && !borrowed) {
             auto &state = restoreState[tid];
             auto &map = *renameMap[tid];
-            assert(map.lookup(hb_it->archReg) == hb_it->newPhysReg);
+            assert(map.savedMapping(hb_it->archReg) == hb_it->newPhysReg);
             if (hb_it->renameKind == RenameKind::Leave) {
                 // Younger changes are undone. The RAT holds the caller's
                 // mapping and visibility that LEAVE consumed from this slot.
                 state.save(hb_it->archReg, hb_it->newPhysReg,
-                           map.isRegUnreadable(hb_it->archReg));
-                map.setEntry(hb_it->archReg, hb_it->prevPhysReg);
+                           map.isRegUnreadable(hb_it->archReg),
+                           map.savedSlotAddr(hb_it->archReg));
+                map.setSavedMapping(hb_it->archReg, hb_it->prevPhysReg,
+                                    hb_it->prevSlotAddr);
             } else if (hb_it->renameKind == RenameKind::Proreg) {
                 assert(hb_it->prevPhysReg == hb_it->newPhysReg);
                 state.undoSave(hb_it->archReg, hb_it->prevPhysReg);
@@ -1052,14 +1084,17 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
         if (hb_it->newPhysReg != hb_it->prevPhysReg) {
             // Tell the rename map to set the architected register to the
             // previous physical register that it was renamed to.
-            renameMap[tid]->setEntry(hb_it->archReg, hb_it->prevPhysReg);
 #if USE_DASICS
+            renameMap[tid]->setSavedMapping(hb_it->archReg, hb_it->prevPhysReg,
+                                            hb_it->prevSlotAddr);
             if (hb_it->archReg.is(IntRegClass) ||
                 hb_it->archReg.is(FloatRegClass)) {
                 // Source reads must use the restored mapping's visibility.
                 renameMap[tid]->setRegUnreadable(hb_it->archReg,
                                                  hb_it->prevUnreadable);
             }
+#else
+            renameMap[tid]->setEntry(hb_it->archReg, hb_it->prevPhysReg);
 #endif
 
             // The phys regs can still be owned by squashing but
@@ -1069,8 +1104,9 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
 #if USE_DASICS
             if (borrowed) {
                 assert(hb_it->newPhysReg == saveProbe.phys &&
-                       hb_it->instSeqNum == saveProbe.owner &&
-                       saveProbe.held && saveProbe.phys->isReclaimBlocked());
+                       hb_it->instSeqNum == saveProbe.owner);
+                // Before SAVE retirement the caller still owns the ready P.
+                // After it, squash handles the abandoned reservation once.
                 hb_it->newPhysReg->setNumPinnedWritesToComplete(0);
                 DPRINTF(O3RegPressure,
                         "PRF borrow-undo tid=%u sn=%llu arch=%u phys=%u "
@@ -1135,23 +1171,31 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
         DPRINTF(Rename,
                 "[tid:%i] Retiring rename of reg %i (%s), "
                 "[sn:%llu].\n",
-                tid, prev_reg->index(), prev_reg->className(),
-                entry.instSeqNum);
+                tid, prev_reg ? int(prev_reg->index()) : -1,
+                entry.archReg.className(), entry.instSeqNum);
 
         ++stats.committedMaps;
 #if USE_DASICS
-        panic_if(entry.renameKind == RenameKind::Borrow,
-                 "A DASICS SAVE probe borrower reached retirement");
+        if (entry.renameKind == RenameKind::Borrow) {
+            assert(saveProbe.owner == entry.instSeqNum && saveProbe.retired);
+            // P is an ordinary destination. The superseded borrower mapping
+            // below follows the normal retirement and protection rules.
+            saveProbe = {};
+        }
         if (entry.renameKind == RenameKind::Clear) {
             // The hidden physical register is still the current mapping.
             continue;
         }
         if (entry.renameKind == RenameKind::Proreg) {
             assert(entry.newPhysReg == prev_reg);
+            if (!prev_reg) {
+                continue;
+            }
             prev_reg->setReclaimBlocked(true);
             if (dasicsSaveProbe && isProbeS0(entry.archReg)) {
-                assert(!saveProbe.owner);
-                saveProbe = {prev_reg, entry.instSeqNum, 0, false};
+                assert(!saveProbe.save);
+                saveProbe.phys = prev_reg;
+                saveProbe.generation = entry.instSeqNum;
             }
             if (TRACING_ON && debug::O3RegPressure &&
                 prev_reg->is(IntRegClass)) {
@@ -1163,7 +1207,12 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
             }
             continue;
         }
-        if (entry.renameKind == RenameKind::Leave) {
+        if (entry.renameKind == RenameKind::Leave && !entry.newPhysReg) {
+            DPRINTF(O3RegPressure,
+                    "PRF leave-slot-retire tid=%u sn=%llu arch=%u old=%d\n",
+                    tid, entry.instSeqNum, entry.archReg.index(),
+                    prev_reg ? int(prev_reg->index()) : -1);
+        } else if (entry.renameKind == RenameKind::Leave) {
             // The restored register remains mapped after its protection ends.
             entry.newPhysReg->setReclaimBlocked(false);
             if (dasicsSaveProbe && isProbeS0(entry.archReg)) {
@@ -1181,6 +1230,9 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
             if (!mapping_changed) {
                 continue;
             }
+        }
+        if (!prev_reg) {
+            continue;
         }
         if (prev_reg->isReclaimBlocked()) {
             // Count only ordinary overwrites that would have freed this
@@ -1215,11 +1267,35 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
 }
 
 #if USE_DASICS
+void
+Rename::retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr)
+{
+    panic_if(saveProbe.save != save_sn || saveProbe.retired ||
+                 !saveProbe.held || !saveProbe.generation,
+             "Unexpected DASICS SAVE retirement notification %llu", save_sn);
+    const auto &regs = cpu->tcBase(tid)->getIsaPtr()->regClasses();
+    const auto s0 = (*regs.at(IntRegClass))[UnifiedRenameMap::DasicsS0];
+    restoreState[tid].moveToContextSlot(s0, saveProbe.phys, slot_addr);
+    saveProbe.phys->setReclaimBlocked(false);
+    saveProbe.held = false;
+    saveProbe.retired = true;
+    DPRINTF(O3RegPressure,
+            "PRF save-resident tid=%u sn=%llu owner=%llu arch=%u "
+            "phys=%u gen=%llu addr=%#x\n",
+            tid, save_sn, saveProbe.owner, s0.index(), saveProbe.phys->index(),
+            saveProbe.generation, slot_addr);
+    if (!saveProbe.owner) {
+        // A squash kept SAVE but discarded its reserved destination.
+        freeingInProgress[tid].push_back(saveProbe.phys);
+        saveProbe = {};
+    }
+}
+
 bool
 Rename::canBorrowForSave(const DynInstPtr &inst, ThreadID tid) const
 {
     const auto &map = *renameMap[tid];
-    if (!saveProbe.held || saveProbe.owner ||
+    if (!saveProbe.held || saveProbe.save ||
         !saveProbe.phys->isReclaimBlocked() || inst->numDestRegs() != 1 ||
         inst->numDestRegs(IntRegClass) != 1 ||
         map.numFreeEntries(IntRegClass) != 0 || inst->opClass() != IntAluOp ||
@@ -1231,11 +1307,12 @@ Rename::canBorrowForSave(const DynInstPtr &inst, ThreadID tid) const
 
     const auto &isa = *inst->tcBase()->getIsaPtr();
     const auto dest = inst->destRegIdx(0).flatten(isa);
-    const auto s0 = (*isa.regClasses().at(IntRegClass))[ProbeS0];
+    const auto s0 =
+        (*isa.regClasses().at(IntRegClass))[UnifiedRenameMap::DasicsS0];
     if (!dest.is(IntRegClass) || inst->destRegIdx(0).getNumPinnedWrites() ||
-        map.lookup(dest)->getNumPinnedWrites() ||
+        map.isContextSlot(dest) || map.lookup(dest)->getNumPinnedWrites() ||
         map.lookup(dest) == saveProbe.phys ||
-        map.lookup(s0) == saveProbe.phys ||
+        map.savedMapping(s0) == saveProbe.phys ||
         restoreState[tid].readableSavedIntMapping(s0) != saveProbe.phys ||
         saveProbe.phys->isPinned() ||
         saveProbe.phys->getNumPinnedWritesToComplete() != 0 ||
@@ -1305,15 +1382,16 @@ Rename::applyRegRequest(const DynInstPtr &inst, ThreadID tid,
         if (!protect && unreadable) {
             continue;
         }
-        PhysRegIdPtr phys_reg = map.lookup(arch_reg);
+        PhysRegIdPtr phys_reg = map.savedMapping(arch_reg);
+        const Addr slot_addr = map.savedSlotAddr(arch_reg);
         historyBuffer[tid].emplace_front(kind, inst->seqNum, arch_reg,
                                          phys_reg, phys_reg, unreadable);
         if (protect) {
-            state.save(arch_reg, phys_reg, unreadable);
+            state.save(arch_reg, phys_reg, unreadable, slot_addr);
         }
         if (!unreadable) {
             map.setRegUnreadable(arch_reg, true);
-            inst->addRegMappingUpdate(arch_reg, phys_reg, true);
+            inst->addRegMappingUpdate(arch_reg, phys_reg, true, slot_addr);
         }
     }
     return NoFault;
@@ -1328,14 +1406,24 @@ Rename::restoreProtectedRegs(const DynInstPtr &inst, ThreadID tid)
     auto restore = [&](RegClassType cls, RegIndex index, PhysRegIdPtr saved,
                        bool saved_unreadable) {
         const RegId arch_reg = (*classes.at(cls))[index];
+        const auto previous = map.savedMapping(arch_reg);
+        const Addr slot_addr = saved ? 0 : state.savedSlotAddr(arch_reg);
         // The caller's saved view may itself be a logical zero.
         historyBuffer[tid].emplace_front(RenameKind::Leave, inst->seqNum,
-                                         arch_reg, saved, map.lookup(arch_reg),
+                                         arch_reg, saved, previous,
                                          map.isRegUnreadable(arch_reg));
-        inst->addRegMappingUpdate(arch_reg, saved, saved_unreadable);
+        historyBuffer[tid].front().prevSlotAddr = map.savedSlotAddr(arch_reg);
+        inst->addRegMappingUpdate(arch_reg, saved, saved_unreadable,
+                                  slot_addr);
 
-        map.setEntry(arch_reg, saved);
+        map.setSavedMapping(arch_reg, saved, slot_addr);
         map.setRegUnreadable(arch_reg, saved_unreadable);
+        if (!saved) {
+            DPRINTF(O3RegPressure,
+                    "PRF leave-slot tid=%u sn=%llu arch=%u old=%d addr=%#x\n",
+                    tid, inst->seqNum, arch_reg.index(),
+                    previous ? int(previous->index()) : -1, slot_addr);
+        }
     };
     state.consumeAll(restore);
 }
@@ -1433,7 +1521,8 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         flat_dest_regid.setNumPinnedWrites(dest_reg.getNumPinnedWrites());
 
 #if USE_DASICS
-        const bool borrowed = inst->waitingForDasicsSave;
+        const auto prev_slot_addr = map->savedSlotAddr(flat_dest_regid);
+        const bool borrowed = inst->isDasicsSaveBorrower;
         const auto rename_result =
             borrowed ? map->borrowIntReg(flat_dest_regid, saveProbe.phys)
                      : map->rename(flat_dest_regid);
@@ -1456,6 +1545,7 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         historyBuffer[tid].emplace_front(inst->seqNum, flat_dest_regid,
                                          rename_result);
 #if USE_DASICS
+        historyBuffer[tid].front().prevSlotAddr = prev_slot_addr;
         if (borrowed) {
             historyBuffer[tid].front().renameKind = RenameKind::Borrow;
             DPRINTF(O3RegPressure,
@@ -1466,6 +1556,11 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
                     rename_result.prevPhysReg->index(),
                     rename_result.newPhysReg->index(), saveProbe.generation,
                     map->numFreeEntries(IntRegClass));
+        } else if (!rename_result.prevPhysReg) {
+            DPRINTF(O3RegPressure,
+                    "PRF slot-write tid=%u sn=%llu arch=%u new=%u addr=%#x\n",
+                    tid, inst->seqNum, flat_dest_regid.index(),
+                    rename_result.newPhysReg->index(), prev_slot_addr);
         }
 #endif
 
@@ -1482,10 +1577,12 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
             rename_result.newPhysReg != rename_result.prevPhysReg) {
             DPRINTF(O3RegPressure,
                     "PRF rename tid=%u sn=%llu pc=0x%x "
-                    "arch=%u old=%u new=%u free=%u\n",
+                    "arch=%u old=%d new=%u free=%u\n",
                     tid, inst->seqNum, inst->pcState().instAddr(),
                     flat_dest_regid.index(),
-                    rename_result.prevPhysReg->index(),
+                    rename_result.prevPhysReg
+                        ? int(rename_result.prevPhysReg->index())
+                        : -1,
                     rename_result.newPhysReg->index(),
                     map->numFreeEntries(IntRegClass));
         }
@@ -1514,11 +1611,12 @@ Rename::handleMiscRegWaW(DynInstPtr &inst, ThreadID tid)
 
         const RegId &dest_reg = inst->destRegIdx(dest_idx);
         const RegId flat_reg = dest_reg.flatten(*isa);
+        if (!flat_reg.is(MiscRegClass)) {
+            continue;
+        }
         PhysRegIdPtr phys_reg = map->lookup(flat_reg);
 
-        if (phys_reg->classValue() == MiscRegClass &&
-            !phys_reg->isAlwaysReady() &&
-            !scoreboard->getReg(map->lookup(flat_reg))) {
+        if (!phys_reg->isAlwaysReady() && !scoreboard->getReg(phys_reg)) {
 
             inst->setSerializeBefore();
             return;
@@ -1816,15 +1914,13 @@ Rename::dumpHistory()
         buf_it = historyBuffer[tid].begin();
 
         while (buf_it != historyBuffer[tid].end()) {
-            cprintf("Seq num: %i\nArch reg[%s]: %i New phys reg:"
-                    " %i[%s] Old phys reg: %i[%s]\n",
-                    (*buf_it).instSeqNum,
-                    (*buf_it).archReg.className(),
-                    (*buf_it).archReg.index(),
-                    (*buf_it).newPhysReg->index(),
-                    (*buf_it).newPhysReg->className(),
-                    (*buf_it).prevPhysReg->index(),
-                    (*buf_it).prevPhysReg->className());
+            const auto next = buf_it->newPhysReg;
+            const auto prev = buf_it->prevPhysReg;
+            cprintf("Seq num: %i\nArch reg[%s]: %i New phys reg: %i "
+                    "Old phys reg: %i\n",
+                    buf_it->instSeqNum, buf_it->archReg.className(),
+                    buf_it->archReg.index(), next ? int(next->index()) : -1,
+                    prev ? int(prev->index()) : -1);
 
             buf_it++;
         }

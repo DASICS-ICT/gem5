@@ -593,6 +593,10 @@ DynInst::forwardOldRegs()
         if (!original_dest_reg.isRenameable()) {
             continue;
         }
+#if USE_DASICS
+        panic_if(!prev_phys_reg, "Forwarding the old context-backed s0 "
+                                 "requires a DASICS LOAD");
+#endif
 
         if (bytes == sizeof(RegVal)) {
             setRegOperand(staticInst.get(), idx,

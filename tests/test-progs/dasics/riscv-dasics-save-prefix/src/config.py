@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Run the wrong-path SAVE probe on the v5_full register-pressure model."""
+"""Run the SAVE probes on the v5_full register-pressure model."""
 
 import sys
 from pathlib import Path
