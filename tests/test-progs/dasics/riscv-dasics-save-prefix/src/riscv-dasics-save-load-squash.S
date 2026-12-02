@@ -6,7 +6,7 @@
 prefix_after_leave:
     csrr    t0, CSR_DASICS_CONTEXT_BASE
     /* Both operands are 1.0. The dependent divides keep the branch pending
-     * while the ROB admits the first store and its source restore. */
+     * while the first reader and its source restore execute. */
     .rept 6
     fdiv.d  ft0, ft0, ft1
     .endr
@@ -14,6 +14,10 @@ prefix_after_leave:
 prefix_branch:
     bnez    t3, prefix_first_read
 prefix_wrong_read:
+#ifdef SQUASH_FIRST_RMW
+    addi    s0, s0, 1
+prefix_wrong_store:
+#endif
     sd      s0, -16(sp)
     j       prefix_bad
 prefix_first_read:

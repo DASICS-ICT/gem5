@@ -10,6 +10,9 @@ import sys
 from collections import deque
 from pathlib import Path
 
+REG_READ = r"[^\n]*RegFile: Access to int register"
+INTEGER_FIFO = re.compile(r"(Enqueue|Dequeue) integer P(\d+)\b")
+
 
 def require(condition, message):
     if not condition:
@@ -281,7 +284,7 @@ def check_retirement(trace, symbols, case):
         f"Borrowed P{held} crossed the free list before LEAVE retirement",
     )
 
-    if case in ("load", "load-squash", "first-rmw"):
+    if case in ("load", "load-squash", "first-rmw", "first-rmw-squash"):
         require(
             pc("caller_value") == "0x401"
             and pc("borrower_value") != pc("caller_value"),
@@ -297,8 +300,14 @@ def check_retirement(trace, symbols, case):
     if case == "first-rmw":
         check_first_rmw(events, save, leave_slot, leave_retire)
         return
-    if case == "load-squash":
-        check_load_squash(events, leave_retire, save)
+    if case in ("load-squash", "first-rmw-squash"):
+        check_load_squash(
+            events,
+            leave_slot,
+            leave_retire,
+            save,
+            rmw=case == "first-rmw-squash",
+        )
         return
     if case == "load":
         check_first_read(
@@ -373,9 +382,10 @@ def check_first_read(
 
     # SAVE observed an empty FIFO. Replay actual pushes and pops to establish
     # its state at the first stall, independently of the load-wait count.
-    fifo = re.compile(r"(Enqueue|Dequeue) integer P(\d+)\b")
     available = deque()
-    for op, phys in fifo.findall(trace, save_inject.end(), stall.start()):
+    for op, phys in INTEGER_FIFO.findall(
+        trace, save_inject.end(), stall.start()
+    ):
         if op == "Enqueue":
             available.append(phys)
         else:
@@ -389,7 +399,7 @@ def check_first_read(
 
     # LEAVE must supply the first available register. Younger retirements
     # in the same batch may enqueue behind it before Rename retries.
-    moves = list(fifo.finditer(trace, stall.end(), inject.start()))
+    moves = list(INTEGER_FIFO.finditer(trace, stall.end(), inject.start()))
     pops = [event for event in moves if event[1] == "Dequeue"]
     require(
         moves
@@ -558,8 +568,7 @@ def load_allocation(events, name):
         "[tid:0] Sending instructions to IEW.", 0, mapping.start()
     )
     require(start >= 0, f"Missing Rename iteration for LOAD {load}")
-    fifo = re.compile(r"(Dequeue|Enqueue) integer P(\d+)\b")
-    moves = list(fifo.finditer(events.text, start, mapping.start()))
+    moves = list(INTEGER_FIFO.finditer(events.text, start, mapping.start()))
     require(
         len(moves) == 1 and moves[0].groups() == ("Dequeue", phys),
         f"LOAD {load} did not dequeue P{phys} from the ordinary integer FIFO",
@@ -568,9 +577,25 @@ def load_allocation(events, name):
     return inject, moves[0]
 
 
-def check_first_rmw_elf(nm, elf, symbols):
-    first = symbols["prefix_first_read"]
-    store = symbols["prefix_store_result"]
+def check_first_rmw_elf(nm, elf, symbols, squash):
+    if squash:
+        first = symbols["prefix_wrong_read"]
+        store = symbols["prefix_wrong_store"]
+        top = symbols["a_stack_top"]
+        require(
+            symbols["a_stack_bottom"] <= top - 16
+            and symbols["prefix_wrong_address"] == top - 16
+            and symbols["prefix_result_address"] == top - 8,
+            "Expected two caller-owned stack words below a_stack_top",
+        )
+        stores = [
+            (store, "fe813823", "sd s0,-16(sp)"),
+            (symbols["prefix_first_read"], "fe813c23", "sd s0,-8(sp)"),
+        ]
+    else:
+        first = symbols["prefix_first_read"]
+        store = symbols["prefix_store_result"]
+        stores = [(store, "fe813c23", "sd s0,-8(sp)")]
     require(
         store == first + 4, "Expected the result store right after the RMW"
     )
@@ -579,20 +604,63 @@ def check_first_rmw_elf(nm, elf, symbols):
             nm.removesuffix("nm") + "objdump",
             "-d",
             f"--start-address={first}",
-            f"--stop-address={store + 4}",
+            f"--stop-address={stores[-1][0] + 4}",
             elf,
         ],
         text=True,
     )
     # Check the linked words at the probe PCs, independently of aliases.
-    for pc, word, instruction in (
-        (first, "00140413", "addi s0,s0,1"),
-        (store, "fe813c23", "sd s0,-8(sp)"),
-    ):
+    words = [(first, "00140413", "addi s0,s0,1"), *stores]
+    for pc, word, instruction in words:
         require(
             re.search(rf"^ *{pc:x}:\s+{word}\b", disasm, re.MULTILINE),
             f"Expected {instruction} at {pc:#x}",
         )
+
+
+def check_first_s0_use(events, leave_slot, q_pop):
+    require(
+        not re.search(
+            r"Looking up integer arch reg 8,|Renaming arch reg 8 \(integer\)",
+            events.text[leave_slot.end() : q_pop.start()],
+        ),
+        "An instruction used s0 between LEAVE and the first RMW's LOAD",
+    )
+
+
+def check_rmw_execution(events, inject, first):
+    load, owner, q = inject.group(1, 2, 3)
+    caller, incremented = events.pc("caller_value"), "0x402"
+    one = events.one
+    source = one(
+        rf"PRF load-consumer tid=0 sn={owner} src=0 phys={q} ready=([01])\b"
+    )
+    dest = one(
+        rf"PRF rename tid=0 sn={owner} pc={first} arch=8 old={q} new=(\d+)\b"
+    )
+    r = dest[1]
+    ordered(inject, source, dest)
+    moves = list(
+        INTEGER_FIFO.finditer(events.text, source.end(), dest.start())
+    )
+    require(
+        r != q and len(moves) == 1 and moves[0].groups() == ("Dequeue", r),
+        f"RMW did not allocate a distinct destination after binding P{q}",
+    )
+    send, result = load_writeback(events, load, first, q, check_prf=True)
+    if source.start() < result.start():
+        require(source[1] == "0", "RMW source was ready before LOAD writeback")
+    issue = events.find(
+        rf"Thread 0: Issuing instruction PC \({first}=>\S+ \[sn:{owner}\]"
+    )
+    execute = one(
+        rf"Execute: Processing PC \({first}=>\S+, \[tid:0\] \[sn:{owner}\]\.\n"
+        rf"{REG_READ} {q}, has data {caller}\n"
+        rf"[^\n]*RegFile: Setting int register {r} to {incremented}\b"
+    )
+    ordered(inject, send, result, issue, execute)
+    ordered(dest, issue)
+    return moves[0], execute
 
 
 def check_first_rmw(events, save, leave_slot, leave):
@@ -605,13 +673,7 @@ def check_first_rmw(events, save, leave_slot, leave):
     inject, q_pop = load_allocation(events, "first_read")
     load, owner, q = inject.group(1, 2, 3)
     ordered(leave_slot, q_pop, inject)
-    require(
-        not re.search(
-            r"Looking up integer arch reg 8,|Renaming arch reg 8 \(integer\)",
-            trace[leave_slot.end() : q_pop.start()],
-        ),
-        "An instruction used s0 between LEAVE and the first RMW's LOAD",
-    )
+    check_first_s0_use(events, leave_slot, q_pop)
     odd = [
         sn
         for sn in re.findall(
@@ -624,79 +686,26 @@ def check_first_rmw(events, save, leave_slot, leave):
         "Expected one SAVE and only the first RMW's LOAD",
     )
 
-    source = one(
-        rf"PRF load-consumer tid=0 sn={owner} src=0 phys={q} ready=([01])\b"
-    )
-    dest = one(
-        rf"PRF rename tid=0 sn={owner} pc={first} arch=8 old={q} new=(\d+)\b"
-    )
-    r = dest[1]
-    ordered(inject, source, dest)
-    moves = re.findall(
-        r"(Dequeue|Enqueue) integer P(\d+)\b",
-        trace[source.end() : dest.start()],
-    )
-    require(
-        r != q and moves == [("Dequeue", r)],
-        f"RMW did not allocate a distinct destination after binding P{q}",
-    )
-    send, result = load_writeback(events, load, first, q, check_prf=True)
-    if source.start() < result.start():
-        require(source[1] == "0", "RMW source was ready before LOAD writeback")
-    issue = events.find(
-        rf"Thread 0: Issuing instruction PC \({first}=>\S+ \[sn:{owner}\]"
-    )
-    reg_read = r"[^\n]*RegFile: Access to int register"
-    execute = one(
-        rf"Execute: Processing PC \({first}=>\S+, \[tid:0\] \[sn:{owner}\]\.\n"
-        rf"{reg_read} {q}, has data {caller}\n"
-        rf"[^\n]*RegFile: Setting int register {r} to {incremented}\b"
-    )
+    r_pop, execute = check_rmw_execution(events, inject, first)
+    r = r_pop[2]
     owner_retire = events.retired("first_read", owner)
     load_retire = one(
         rf"PRF load-retire tid=0 sn={load} owner={owner} arch=8 "
         rf"phys={q} addr={slot}\b"
     )
-    ordered(inject, send, result, issue, execute, owner_retire)
-    ordered(dest, issue)
+    ordered(execute, owner_retire)
     ordered(
         leave, events.retired("first_read", load), load_retire, owner_retire
     )
 
     store = events.retired("store_result")
-    store_pc = pc("store_result")
-    # Address translation may replay a store. Follow the execution that
-    # actually populated this store's SQ entry, including its data operand.
-    stored = one(
-        rf"Executing store PC \({store_pc}=>\S+ \[sn:{store[1]}\]\n"
-        rf"{reg_read} \d+, has data \S+\n"
-        rf"{reg_read} {r}, has data {incremented}\n"
-        rf"[^\n]*Doing write to store idx \d+, addr {stack} "
-        rf"\| storeHead:\d+ \[sn:{store[1]}\]"
+    stored = store_data(
+        events, pc("store_result"), store[1], r, incremented, stack
     )
     ordered(execute, stored, store)
     check_load_signature(events, owner_retire, store)
-    # Read the two distinct words back and check what the retired comparisons
-    # actually saw. Either load may have forwarded from an older store.
-    for name, address, value in (
-        ("result", stack, incremented),
-        ("slot", slot, caller),
-    ):
-        check, verify = f"check_{name}", f"verify_{name}"
-        read = events.retired(check)
-        compared = events.retired(verify)
-        access = events.find(
-            rf"Executing load PC \({pc(check)}=>\S+, \[sn:{read[1]}\]\n"
-            rf"{reg_read} \d+, has data \S+\n"
-            rf"[^\n]*Read called, [^\n]* addr: {address}\b"
-        )
-        comparison = one(
-            rf"Execute: Processing PC \({pc(verify)}=>\S+, "
-            rf"\[tid:0\] \[sn:{compared[1]}\]\.\n"
-            rf"{reg_read} \d+, has data {value}\n"
-            rf"{reg_read} \d+, has data {value}\b"
-        )
-        ordered(access, comparison, compared)
+    check_readback(events, "result", stack, incremented)
+    check_readback(events, "slot", slot, caller)
 
     check_rmw_return(events, q, q_pop, owner, owner_retire)
     print(
@@ -705,6 +714,41 @@ def check_first_rmw(events, save, leave_slot, leave):
         f"Store {store[1]} read P{r}. The guest verified {incremented} at "
         f"{stack} and the original {caller} at {slot}."
     )
+
+
+def store_data(events, store_pc, sn, phys, value, address):
+    # Address translation may replay a store. Follow the execution that
+    # actually populated this store's SQ entry, including its data operand.
+    return events.one(
+        rf"Executing store PC \({store_pc}=>\S+ \[sn:{sn}\]\n"
+        rf"{REG_READ} \d+, has data \S+\n"
+        rf"{REG_READ} {phys}, has data {value}\n"
+        rf"[^\n]*Doing write to store idx \d+, addr {address} "
+        rf"\| storeHead:\d+ \[sn:{sn}\]"
+    )
+
+
+def check_readback(events, name, address, value):
+    # A forwarded load is valid too. Anchor the access and its comparison
+    # to the dynamic instructions that actually retired.
+    pc = events.pc
+    check, verify = f"check_{name}", f"verify_{name}"
+    read = events.retired(check)
+    compared = events.retired(verify)
+    access = events.find(
+        rf"Executing load PC \({pc(check)}=>\S+, \[sn:{read[1]}\]\n"
+        rf"{REG_READ} \d+, has data \S+\n"
+        rf"[^\n]*Read called, [^\n]* addr: {address}\b"
+    )
+    operand = rf"{REG_READ} \d+, has data {value}\b"
+    # The wrong-store sentinel uses bnez; its x0 operand needs no PRF read.
+    operands = operand if name == "wrong" else rf"{operand}\n{operand}"
+    comparison = events.one(
+        rf"Execute: Processing PC \({pc(verify)}=>\S+, "
+        rf"\[tid:0\] \[sn:{compared[1]}\]\.\n"
+        rf"{operands}"
+    )
+    ordered(access, comparison, compared)
 
 
 def check_rmw_return(events, q, q_pop, owner, owner_retire):
@@ -736,7 +780,67 @@ def check_rmw_return(events, q, q_pop, owner, owner_retire):
     )
 
 
-def check_load_squash(events, leave, save):
+def check_rmw_undo(events, branch, load, owner, q, r, undo):
+    # Both history records belong to the same Rename::doSquash call. The
+    # prefix immediately precedes its owner, so their undo records are adjacent.
+    request = events.find(
+        r"^ *(\d+): (\S+): \[tid:0\] \[squash sn:(\d+)\] Squashing instructions\.",
+        branch.end(),
+        undo.start(),
+    )
+    require(request[3] == branch[1], "Rename rolled back a different branch")
+    header = rf" *{request[1]}: {re.escape(request[2])}: "
+
+    def history_entry(sn, new, previous):
+        return (
+            rf"{header}\[tid:0\] Removing history entry with sequence number {sn} "
+            rf"\(archReg: 8 \(integer\), newPhysReg: {new}, prevPhysReg: {previous}\)\.\n"
+        )
+
+    history = events.find(
+        history_entry(owner, r, q) + history_entry(load, q, -1) + header,
+        request.end(),
+        undo.start(),
+    )
+    require(
+        history.end() == undo.start(), "LOAD undo missing after RMW rollback"
+    )
+
+
+def check_squash_returns(events, undo, right_pop, pops):
+    # freeingInProgress is drained contiguously on the first Rename cleanup.
+    # A later squash or a later lifetime of the same P cannot supply a return.
+    stop = right_pop.start()
+    next_squash = events.text.find(
+        "[tid:0] Squashing instructions due to squash from commit.",
+        undo.end(),
+        stop,
+    )
+    batch = events.find(
+        r"^ *(\d+): \S+: \[tid:0\] Freeing phys regs of misspeculated instructions\."
+        r"(?:\n *\1: \S+: Enqueue integer P\d+\b)*",
+        undo.end(),
+        stop if next_squash == -1 else next_squash,
+    )
+    for pop in pops:
+        phys = pop[2]
+        fifo = re.compile(rf"(Enqueue|Dequeue) integer P{phys}\b")
+        moves = fifo.finditer(events.text, pop.end())
+        release = next(moves, None)
+        require(
+            release
+            and release[1] == "Enqueue"
+            and batch.start() < release.start() < batch.end(),
+            f"P{phys} did not return in its squash cleanup",
+        )
+        reuse = next(moves, None)
+        require(
+            reuse is None or reuse[1] == "Dequeue",
+            f"P{phys} returned twice before reallocation",
+        )
+
+
+def check_load_squash(events, leave_slot, leave, save, *, rmw):
     trace = events.text
     pc, one, retired = events.pc, events.one, events.retired
     slot = pc("save_address")
@@ -746,9 +850,9 @@ def check_load_squash(events, leave, save):
     )
     wrong, wrong_pop = load_allocation(events, "wrong_read")
     right, right_pop = load_allocation(events, "first_read")
-    w_load, w_store, q1 = wrong.group(1, 2, 3)
+    w_load, w_owner, q1 = wrong.group(1, 2, 3)
     r_load, r_store, q2 = right.group(1, 2, 3)
-    require(int(w_store) < int(r_load), "Correct path reused the wrong LOAD")
+    require(int(w_owner) < int(r_load), "Correct path reused the wrong LOAD")
     require(trace.count("PRF load-inject ") == 2, "Expected two LOADs")
     inserted = re.findall(
         r"\[tid:0\] \[sn:(\d+)\] Inserting PC \S+ into ROB\.", trace
@@ -770,16 +874,9 @@ def check_load_squash(events, leave, save):
             rf"\[tid:0\] \[sn:{sn}\] Inserting PC \({wrong_pc}=>\S+ into ROB\."
         )
 
-    source = one(
-        rf"PRF load-consumer tid=0 sn={w_store} src=\d+ phys={q1} ready=[01]\b"
-    )
-    ordered(
-        leave, wrong_pop, wrong, insertion(w_load), insertion(w_store), branch
-    )
-    ordered(wrong, source, insertion(w_store))
-    check_pair_squash(events, branch, wrong_pc, w_load, w_store)
-    send, result = load_writeback(events, w_load, wrong_pc, q1, check_prf=True)
-    ordered(wrong, send, result, branch)
+    owner_rob = insertion(w_owner)
+    ordered(leave, wrong_pop, wrong, insertion(w_load), owner_rob, branch)
+    owner_squash = check_pair_squash(events, branch, wrong_pc, w_load, w_owner)
     undo = one(
         rf"PRF load-undo tid=0 sn={w_load} arch=8 phys={q1} addr={slot}\b"
     )
@@ -789,28 +886,44 @@ def check_load_squash(events, leave, save):
         "Expected only the wrong LOAD to be undone",
     )
 
-    # This physical number can be allocated again. Its first membership
-    # transition after our allocation must be the deferred squash return.
-    fifo = re.compile(rf"(Enqueue|Dequeue) integer P{q1}\b")
-    moves = fifo.finditer(trace, wrong_pop.end())
-    release = next(moves, None)
-    require(release and release[1] == "Enqueue", f"Missing return of P{q1}")
-    ordered(undo, release)
-    batch = events.find(
-        r"\[tid:0\] Freeing phys regs of misspeculated instructions\.\n"
-        r"(?:[^\n]*Enqueue integer P\d+\n)*?"
-        rf"[^\n]*Enqueue integer P{q1}\b",
-        undo.end(),
-        release.end(),
-    )
-    require(
-        batch.end() == release.end(), f"P{q1} returned outside squash cleanup"
-    )
-    reuse = next(moves, None)
-    require(
-        reuse is None or reuse[1] == "Dequeue",
-        f"P{q1} returned twice before reallocation",
-    )
+    pops = [wrong_pop]
+    if rmw:
+        check_first_s0_use(events, leave_slot, wrong_pop)
+        r_pop, execute = check_rmw_execution(events, wrong, wrong_pc)
+        r = r_pop[2]
+        store_pc = pc("wrong_store")
+        store_rob = events.find(
+            rf"\[tid:0\] \[sn:(\d+)\] Inserting PC \({store_pc}=>\S+ into ROB\.",
+            owner_rob.end(),
+            branch.start(),
+        )
+        wrong_store = store_rob[1]
+        stored = store_data(
+            events, store_pc, wrong_store, r, "0x402", pc("wrong_address")
+        )
+        ordered(execute, stored, branch)
+        events.find(
+            rf"\[tid:0\] Squashing instruction PC \({store_pc}=>\S+, "
+            rf"seq num {wrong_store}\.",
+            branch.end(),
+            owner_squash.start(),
+        )
+        require(
+            not re.search(rf"PRF retire tid=0 sn={wrong_store}\b", trace),
+            "Wrong-path store retired",
+        )
+        check_rmw_undo(events, branch, w_load, w_owner, q1, r, undo)
+        pops.append(r_pop)
+    else:
+        source = one(
+            rf"PRF load-consumer tid=0 sn={w_owner} src=\d+ phys={q1} ready=[01]\b"
+        )
+        ordered(wrong, source, owner_rob)
+        send, result = load_writeback(
+            events, w_load, wrong_pc, q1, check_prf=True
+        )
+        ordered(wrong, send, result, branch)
+    check_squash_returns(events, undo, right_pop, pops)
 
     _, store_retire = check_reloaded_store(
         events, right, r_load, r_store, q2, check_prf=True
@@ -818,9 +931,26 @@ def check_load_squash(events, leave, save):
     check_load_signature(
         events, store_retire, retired("check_wrong"), retired("verify_wrong")
     )
+    if rmw:
+        caller = pc("caller_value")
+        stored = store_data(
+            events, pc("first_read"), r_store, q2, caller, pc("result_address")
+        )
+        ordered(right, stored, store_retire)
+        check_readback(events, "wrong", pc("wrong_address"), "0")
+        check_readback(events, "result", pc("result_address"), caller)
+        check_readback(events, "slot", slot, caller)
+        print(
+            f"tid=0 branch {branch_sn} squashed LOAD {w_load} and RMW {w_owner} "
+            f"after it read {caller} from P{q1} and wrote 0x402 to P{r}. "
+            f"Rename undid P{r} -> P{q1} -> slot {slot} and returned both once. "
+            f"LOAD {r_load} restored {caller} to P{q2} for store {r_store}. "
+            f"The guest verified the zero sentinel, stored value and SAVE slot."
+        )
+        return
     print(
         f"tid=0 LEAVE {leave[1]} retired. Branch {branch_sn} squashed LOAD "
-        f"{w_load} after writeback and store {w_store}. Undo restored slot {slot} and "
+        f"{w_load} after writeback and store {w_owner}. Undo restored slot {slot} and "
         f"returned P{q1} once. LOAD {r_load} reloaded 0x401 into P{q2}, "
         f"store {r_store} retired, and the guest verified both stack words."
     )
@@ -830,7 +960,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--case",
-        choices=("squash", "retire", "load", "load-squash", "first-rmw"),
+        choices=(
+            "squash",
+            "retire",
+            "load",
+            "load-squash",
+            "first-rmw",
+            "first-rmw-squash",
+        ),
         default="squash",
     )
     parser.add_argument("nm")
@@ -848,7 +985,7 @@ def main():
             )
         trace = args.outdir / "save-prefix.trace.gz"
         flags = "O3RegPressure,Rename,Commit,ROB,IQ,FreeList,LSQUnit"
-        if args.case in ("load-squash", "first-rmw"):
+        if args.case in ("load-squash", "first-rmw", "first-rmw-squash"):
             flags += ",IEW"
         result = subprocess.run(
             [
@@ -882,9 +1019,12 @@ def main():
         name: int(address, 16)
         for address, _, name in (row.split() for row in output.splitlines())
         if name.startswith("prefix_")
+        or name in ("a_stack_bottom", "a_stack_top")
     }
-    if args.case == "first-rmw":
-        check_first_rmw_elf(args.nm, args.elf, symbols)
+    if args.case in ("first-rmw", "first-rmw-squash"):
+        check_first_rmw_elf(
+            args.nm, args.elf, symbols, args.case == "first-rmw-squash"
+        )
     opener = gzip.open if trace.suffix == ".gz" else open
     with opener(trace, "rt") as stream:
         if args.case != "squash":
