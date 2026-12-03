@@ -13,8 +13,9 @@ if __name__ == "__m5_main__":
     borrow.add_argument(
         "--borrow-candidates",
         type=int,
-        choices=(0, 1, 2),
-        help="consider zero, one (s0), or two (s0 and s1) borrow candidates",
+        choices=range(32),
+        metavar="N",
+        help="consider 0-31 registers: s0, s1, then the remaining x1-x31 in order",
     )
     borrow.add_argument(
         "--borrow-s0",

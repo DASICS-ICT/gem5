@@ -7,10 +7,12 @@
 
 #include "arch/riscv/faults.hh"
 #include "arch/riscv/isa.hh"
+#include "arch/riscv/regs/float.hh"
 #include "arch/riscv/regs/int.hh"
 #include "base/bitfield.hh"
 #include "base/logging.hh"
 #include "cpu/exec_context.hh"
+#include "gem5/asm/riscv/dasics_frame.h"
 
 namespace gem5
 {
@@ -348,15 +350,24 @@ dasicsJumpAccessCheck(ExecContext *xc, Addr target, bool taken,
                                          target);
 }
 
+RegId
+dasicsSaveReg(const RegId &reg)
+{
+    if (reg.is(FloatRegClass) && reg.index() < float_reg::NumRegs) {
+        return floatRegClass[reg.index()];
+    }
+    panic_if(!reg.is(IntRegClass) || reg.index() == 0 ||
+                 reg.index() >= int_reg::NumArchRegs,
+             "DASICS register backups require x1-x31 or f0-f31");
+    return intRegClass[reg.index()];
+}
+
 Addr
 dasicsSaveSlotOffset(const RegId &reg)
 {
-    // The first five frame words hold ra, sp, gp, tp and fcsr.
-    if (reg == int_reg::S0) {
-        return 40;
-    }
-    panic_if(reg != int_reg::S1, "Invalid DASICS SAVE register");
-    return 48;
+    const auto arch_reg = dasicsSaveReg(reg);
+    return arch_reg.is(FloatRegClass) ? DASICS_CTX_FPR(arch_reg.index())
+                                      : DASICS_CTX_GPR(arch_reg.index());
 }
 
 Fault

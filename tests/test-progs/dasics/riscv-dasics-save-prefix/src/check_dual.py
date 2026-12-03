@@ -27,7 +27,7 @@ def check_saves(events):
     generation = requests[0][5]
     for index, request in enumerate(requests):
         arch = 8 + index
-        slot = hex(events.symbols["context_frame"] + 40 + index * 8)
+        slot = pc(f"s{index}_slot")
         value = hex(0x401 + index)
         save, owner, borrower_pc, physical, gen = request.groups()
         require(gen == generation, "SAVEs belong to different protections")
@@ -105,7 +105,7 @@ def check_add(events, name, *, same=False, committed=True):
     qs = []
     for i, (arch, load) in enumerate(zip(arches, loads)):
         sn, phys = load[1], load[4]
-        slot = hex(events.symbols["context_frame"] + 40 + i * 8)
+        slot = events.pc(f"s{arch - 8}_slot")
         require(
             load[2] == owner
             and int(sn) == int(owner) - len(loads) + i

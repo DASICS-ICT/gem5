@@ -9,14 +9,14 @@
 #ifdef BOUNDS_S1
 #define SPILL_REG s1
     .equ prefix_caller_value, 0x402
-    .equ prefix_save_address, context_frame + CTX_GPR_SAVE + 8
+    .equ prefix_save_address, context_frame + CTX_GPR(9)
     .equ prefix_protection, 0x0030300b  /* proreg.g.i s0,s1 */
     .equ prefix_resident_value, 0x401
     .equ prefix_resident_sentinel, 0x66
 #else
 #define SPILL_REG s0
     .equ prefix_caller_value, 0x401
-    .equ prefix_save_address, context_frame + CTX_GPR_SAVE
+    .equ prefix_save_address, context_frame + CTX_GPR(8)
     .equ prefix_protection, 0x0010300b  /* proreg.g.i s0 */
 #endif
     .equ prefix_callee_value, 0x101

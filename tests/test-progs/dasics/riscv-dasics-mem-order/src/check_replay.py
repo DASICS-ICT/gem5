@@ -20,9 +20,9 @@ def check_replay(trace, symbols, *, fetch_stride=None):
     if not fetched:
         raise ValueError("Missing Fetch sequence numbers")
     if fetch_stride is None:
-        # Offline replay also accepts complete traces from the one-slot model.
+        # Offline replay also accepts traces with earlier Fetch strides.
         fetch_stride = fetched[0]
-    if fetch_stride not in (2, 3) or any(
+    if fetch_stride not in (2, 3, 4) or any(
         seq != fetch_stride * i for i, seq in enumerate(fetched, 1)
     ):
         raise ValueError(
@@ -122,7 +122,7 @@ def main():
         for addr, _, name in (line.split() for line in nm.splitlines())
     }
     with gzip.open(trace, "rt") as stream:
-        check_replay(stream.read(), symbols, fetch_stride=3)
+        check_replay(stream.read(), symbols, fetch_stride=4)
     return 0
 
 

@@ -90,11 +90,10 @@ test_calls:
     ld      t2, 0(t0)
     slli    t2, t2, 8
 #if TEST_SCENARIO == 0
-    /* Seed the adjacent GPR and FPR slots with distinct per-call values. */
+    /* Each frame word has a distinct value derived from its byte offset. */
     la      t3, context_frame
-    addi    t3, t3, CTX_GPR_SAVE
     addi    t4, t2, FRAME_SLOT_SENTINEL
-    li      t5, 24
+    li      t5, CTX_SIZE / 8
 .Lseed_frame_slots:
     sd      t4, 0(t3)
     addi    t3, t3, 8
@@ -163,40 +162,33 @@ after_gate:
     /* Software spills s0-s11; PROREG leaves their memory slots untouched. */
     li      a0, 32
     la      t3, context_frame
-    addi    t3, t3, CTX_GPR_SAVE
-#if USE_INT_PROREG
-    addi    t0, t2, FRAME_SLOT_SENTINEL
-#else
+#if !USE_INT_PROREG
     li      t0, GPR_SEED
     add     t0, t0, t2
 #endif
-    li      t4, 12
-.Lcheck_gpr_slots:
-    ld      t1, 0(t3)
+    .irp num,CTX_CALLEE_SAVED_REGS
+#if USE_INT_PROREG
+    addi    t0, t2, (FRAME_SLOT_SENTINEL + CTX_GPR(\num) / 8)
+#endif
+    ld      t1, CTX_GPR(\num)(t3)
     bne     t1, t0, user_finish
+#if !USE_INT_PROREG
     addi    t0, t0, 1
-    addi    t3, t3, 8
-    addi    t4, t4, -1
-    bnez    t4, .Lcheck_gpr_slots
+#endif
+    .endr
 #endif
     li      a0, 13
-#if USE_FP_PROREG
-    .set .Lfpr_slot_sentinel, FRAME_SLOT_SENTINEL + 12
-#endif
-    .irp num,8,9,18,19,20,21,22,23,24,25,26,27
+    .irp num,CTX_CALLEE_SAVED_REGS
     li      t0, FPR_SEED + \num
     add     t0, t0, t2
     fmv.x.d t1, f\num
     bne     t0, t1, user_finish
 #if TEST_SCENARIO == 0
-    /* t3 now walks the adjacent fs0-fs11 save slots in ABI order. */
 #if USE_FP_PROREG
-    addi    t0, t2, .Lfpr_slot_sentinel
-    .set .Lfpr_slot_sentinel, .Lfpr_slot_sentinel + 1
+    addi    t0, t2, (FRAME_SLOT_SENTINEL + CTX_FPR(\num) / 8)
 #endif
-    ld      t1, 0(t3)
+    ld      t1, CTX_FPR(\num)(t3)
     bne     t0, t1, user_finish
-    addi    t3, t3, 8
 #endif
     .endr
 

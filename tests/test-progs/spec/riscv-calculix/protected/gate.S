@@ -5,6 +5,8 @@
 #error The fmod hardware gate protects both the integer and FP saved registers
 #endif
 
+    .globl __dasics_context_size
+    .equ __dasics_context_size, CTX_SIZE
     .equ CONTEXT_BASE, 0x8b4
     .equ LIB_CFG,      0x880
     .equ TABLE_LO,     0x890
@@ -24,11 +26,11 @@
 
     /* t0 always names A's trusted frame during these spills and reloads. */
     .macro saved_regs gpr_op, fpr_op
-    .irp i,0,1,2,3,4,5,6,7,8,9,10,11
-    \gpr_op s\i,  (CTX_GPR_SAVE + 8 * \i)(t0)
+    .irp n,CTX_CALLEE_SAVED_REGS
+    \gpr_op x\n, CTX_GPR(\n)(t0)
     .endr
-    .irp i,0,1,2,3,4,5,6,7,8,9,10,11
-    \fpr_op fs\i, (CTX_FPR_SAVE + 8 * \i)(t0)
+    .irp n,CTX_CALLEE_SAVED_REGS
+    \fpr_op f\n, CTX_FPR(\n)(t0)
     .endr
     .endm
 

@@ -42,6 +42,7 @@ LAYOUT = MARKERS + (
     "__dasics_stack_bottom",
     "__dasics_stack_top",
     "__dasics_context_base",
+    "__dasics_context_size",
     "__trim_input",
     "__trim_input_end",
     "b_trim_space",
@@ -187,10 +188,11 @@ def inspect_pair(sw, hw, ordinary):
         input_base % 8 == 0 and pcs["__trim_input_end"] == input_base + 8,
         "Expected an aligned, dedicated eight-byte staging area",
     )
+    frame = pcs["__dasics_context_base"]
     areas = sorted(
         (
             (input_base, input_base + 8),
-            (pcs["__dasics_context_base"], pcs["__dasics_context_base"] + 256),
+            (frame, frame + pcs["__dasics_context_size"]),
             (pcs["__dasics_stack_bottom"], pcs["__dasics_stack_top"]),
         )
     )

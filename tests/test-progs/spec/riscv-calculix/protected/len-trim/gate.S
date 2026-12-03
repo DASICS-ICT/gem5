@@ -2,6 +2,8 @@
 #include "../../../../dasics/riscv-dasics-reg-protection/src/context.h"
 #include "../../../../dasics/riscv-dasics-printf/full_policy.inc"
 
+    .globl __dasics_context_size
+    .equ __dasics_context_size, CTX_SIZE
     .equ context_base, 0x8b4
     .equ lib_cfg, 0x880
     .option norelax

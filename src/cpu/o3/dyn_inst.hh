@@ -177,8 +177,8 @@ class DynInst : public ExecContext, public RefCounted
     {
         return lastDasicsPrefixDistance != 0;
     }
-    // Distinct architectural integer sources reloaded for this guest.
-    uint32_t dasicsLoadArchMask = 0;
+    // Bits 1..31 represent x1..x31; bits 32..63 represent f0..f31.
+    uint64_t dasicsLoadArchMask = 0;
 #endif // USE_DASICS
 
     /** InstRecord that tracks this instructions. */

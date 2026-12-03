@@ -12,6 +12,6 @@
     .endr
     add     t1, t1, a1
 prefix_replay_store:
-    sd      t3, (CTX_GPR_SAVE + 8)(t1)
+    sd      t3, CTX_GPR(9)(t1)
     .endm
                                           /* clang-format on */

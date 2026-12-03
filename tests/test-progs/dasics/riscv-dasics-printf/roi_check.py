@@ -31,18 +31,6 @@ COMMON = (
     "__dasics_untrusted_start",
     "__dasics_untrusted_end",
 )
-# Exact instructions retired in each patch region, apart from its common jump.
-POLICY = {
-    "sw": (
-        (0x0332B423, 0x0932B427, 0x00000993, 0xF20009D3, 0x00000F93),
-        (0x0282B983, 0x0882B987),
-    ),
-    "hw": (
-        (0x0080300B, 0x0080400B, 0x0400200B),
-        (0x0000500B,),
-    ),
-}
-
 # Architectural indices in ABI order. The integer and FP saved banks have the
 # same indices; integer temporaries jump from x7 to x28, while ft0-ft6 span f0-f6.
 SAVED = (8, 9, *range(18, 28))
@@ -51,16 +39,14 @@ FP_TEMP = tuple(range(7))
 PROBE_STAGES = ("seed", "entry", "clobber", "restore_check")
 
 
-def full_software_words():
+def software_words(saved, int_temp, fp_temp, base_reg):
     stores, loads = [], []
-    # ra holds the frame base for sd/fsd and ld/fld.
-    base = (1 << 15) | (3 << 12)
-    for i, reg in enumerate(SAVED):
-        for slot, store_opcode, load_opcode in (
-            (40, 0x23, 0x03),
-            (136, 0x27, 0x07),
+    base = (base_reg << 15) | (3 << 12)
+    for reg in saved:
+        for offset, store_opcode, load_opcode in (
+            (8 * (reg - 1), 0x23, 0x03),
+            (256 + 8 * reg, 0x27, 0x07),
         ):
-            offset = slot + 8 * i
             stores.append(
                 ((offset >> 5) << 25)
                 | (reg << 20)
@@ -69,15 +55,23 @@ def full_software_words():
                 | store_opcode
             )
             loads.append((offset << 20) | base | (reg << 7) | load_opcode)
-    zeros = [0x13 | reg << 7 for reg in SAVED]
-    zeros += [0xF2000053 | reg << 7 for reg in SAVED]  # fmv.d.x fd,x0
-    zeros += [0x13 | reg << 7 for reg in INT_TEMP]
-    zeros += [0xF2000053 | reg << 7 for reg in FP_TEMP]
+    zeros = [0x13 | reg << 7 for reg in saved]
+    zeros += [0xF2000053 | reg << 7 for reg in saved]  # fmv.d.x fd,x0
+    zeros += [0x13 | reg << 7 for reg in int_temp]
+    zeros += [0xF2000053 | reg << 7 for reg in fp_temp]
     return stores + zeros, loads
 
 
+# Exact instructions retired in each patch region, apart from its common jump.
+POLICY = {
+    "sw": software_words((19,), (31,), (), base_reg=5),
+    "hw": (
+        (0x0080300B, 0x0080400B, 0x0400200B),
+        (0x0000500B,),
+    ),
+}
 FULL_POLICY = {
-    "sw": full_software_words(),
+    "sw": software_words(SAVED, INT_TEMP, FP_TEMP, base_reg=1),
     "hw": (
         tuple(check.FULL_GATE_OPS.values())[:-1],
         (check.FULL_GATE_OPS["gate_leave"],),
@@ -115,6 +109,15 @@ def read_layout(
             sym.name: sym
             for sym in elf.get_section_by_name(".symtab").iter_symbols()
         }
+        frame = symbols["__dasics_context_base"]
+        section = elf.get_section(frame["st_shndx"])
+        check.require(
+            "__dasics_context_size" in symbols
+            and symbols["__dasics_context_size"]["st_value"] == 512
+            and section["sh_addr"] == frame["st_value"]
+            and section["sh_size"] == 512,
+            f"{mode}: expected a 512-byte DASICS context frame",
+        )
         pcs = {name: symbols[name]["st_value"] for name in common_symbols}
         if full:
             pcs["gate_clr_f"] = symbols["gate_clr_f"]["st_value"]

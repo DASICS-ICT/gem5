@@ -18,17 +18,13 @@ protected_gate:
     sd      t1, CTX_FCSR(t0)
 #if GATE_MODE >= GATE_SAVE
 #if !USE_INT_PROREG
-    .set .Lsave_offset, CTX_GPR_SAVE
-    .irp reg,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11
-    sd      \reg, .Lsave_offset(t0)
-    .set .Lsave_offset, .Lsave_offset + 8
+    .irp n,CTX_CALLEE_SAVED_REGS
+    sd      x\n, CTX_GPR(\n)(t0)
     .endr
 #endif
 #if !USE_FP_PROREG
-    .set .Lsave_offset, CTX_FPR_SAVE
-    .irp reg,fs0,fs1,fs2,fs3,fs4,fs5,fs6,fs7,fs8,fs9,fs10,fs11
-    fsd     \reg, .Lsave_offset(t0)
-    .set .Lsave_offset, .Lsave_offset + 8
+    .irp n,CTX_CALLEE_SAVED_REGS
+    fsd     f\n, CTX_FPR(\n)(t0)
     .endr
 #endif
 #endif
@@ -134,17 +130,13 @@ return_gate:
     .word   0x0000500b              /* One LEAVE restores both active banks. */
 #endif
 #if !USE_INT_PROREG
-    .set .Lrestore_offset, CTX_GPR_SAVE
-    .irp reg,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11
-    ld      \reg, .Lrestore_offset(t0)
-    .set .Lrestore_offset, .Lrestore_offset + 8
+    .irp n,CTX_CALLEE_SAVED_REGS
+    ld      x\n, CTX_GPR(\n)(t0)
     .endr
 #endif
 #if !USE_FP_PROREG
-    .set .Lrestore_offset, CTX_FPR_SAVE
-    .irp reg,fs0,fs1,fs2,fs3,fs4,fs5,fs6,fs7,fs8,fs9,fs10,fs11
-    fld     \reg, .Lrestore_offset(t0)
-    .set .Lrestore_offset, .Lrestore_offset + 8
+    .irp n,CTX_CALLEE_SAVED_REGS
+    fld     f\n, CTX_FPR(\n)(t0)
     .endr
 #endif
 #endif

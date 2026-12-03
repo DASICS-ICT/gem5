@@ -1193,8 +1193,10 @@ LSQUnit::writeback(const DynInstPtr &inst, PacketPtr pkt, const char *reason)
 #if USE_DASICS
             if (inst->isDasicsLoad() && inst->getFault() == NoFault) {
                 DPRINTF(O3RegPressure,
-                        "PRF load-result tid=%u sn=%llu "
+                        "%s load-result tid=%u sn=%llu "
                         "phys=%u addr=%#x value=%#x\n",
+                        UnifiedRenameMap::dasicsTraceBank(
+                            inst->flattenedDestIdx(0)),
                         inst->threadNumber, inst->seqNum,
                         inst->renamedDestIdx(0)->index(), inst->effAddr,
                         pkt->getLE<uint64_t>());
@@ -1758,7 +1760,8 @@ LSQUnit::write(LSQRequest *request, uint8_t *data, ssize_t store_idx)
         uint64_t word;
         assert(size == sizeof(word));
         memcpy(&word, storeQueue[store_idx].data(), sizeof(word));
-        DPRINTF(O3RegPressure, "PRF save-sq tid=%u sn=%llu va=%#x data=%#x\n",
+        DPRINTF(O3RegPressure, "%s save-sq tid=%u sn=%llu va=%#x data=%#x\n",
+                UnifiedRenameMap::dasicsTraceBank(store->srcRegIdx(0)),
                 store->threadNumber, store->seqNum, request->req()->getVaddr(),
                 letoh(word));
     }

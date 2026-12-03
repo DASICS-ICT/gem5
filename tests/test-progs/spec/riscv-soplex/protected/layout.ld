@@ -38,7 +38,7 @@ SECTIONS
     .strtok_context ALIGN(4096) (NOLOAD) :
     {
         __dasics_context_base = .;
-        . += 256;
+        . += __dasics_context_size;
     }
     .strtok_stack ALIGN(4096) (NOLOAD) :
     {
@@ -58,6 +58,6 @@ ASSERT(b_strtok_guard == __strtok_b_ro_start &&
        __strtok_b_rw_end - __strtok_b_rw_start == 8,
        "Unexpected private guard or glibc cursor layout")
 ASSERT(__strtok_b_rw_end <= __dasics_context_base &&
-       __dasics_context_base + 256 <= __dasics_stack_bottom &&
+       __dasics_context_base + __dasics_context_size <= __dasics_stack_bottom &&
        __dasics_stack_top <= _end,
        "B stack and A context must fit below the process break")

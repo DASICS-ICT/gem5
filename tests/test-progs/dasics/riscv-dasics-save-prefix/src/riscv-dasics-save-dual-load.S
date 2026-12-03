@@ -9,8 +9,8 @@
 
     .equ prefix_caller_s0, 0x401
     .equ prefix_caller_s1, 0x402
-    .equ prefix_s0_slot, context_frame + CTX_GPR_SAVE
-    .equ prefix_s1_slot, context_frame + CTX_GPR_SAVE + 8
+    .equ prefix_s0_slot, context_frame + CTX_GPR(8)
+    .equ prefix_s1_slot, context_frame + CTX_GPR(9)
 #ifdef DUAL_SAME
     .equ prefix_result_value, 0x802
 #else
@@ -22,8 +22,8 @@ trusted_entry:
     la      a4, prefix_cold_word
     la      t0, context_frame
     li      t1, 0x55
-    sd      t1, CTX_GPR_SAVE(t0)
-    sd      t1, (CTX_GPR_SAVE + 8)(t0)
+    sd      t1, CTX_GPR(8)(t0)
+    sd      t1, CTX_GPR(9)(t0)
     li      t1, 1
     fcvt.d.l ft0, t1
     fmv.d   ft1, ft0
@@ -91,10 +91,10 @@ prefix_verify_result:
 #endif
     la      t2, context_frame
     li      t1, prefix_caller_s0
-    ld      t3, CTX_GPR_SAVE(t2)
+    ld      t3, CTX_GPR(8)(t2)
     bne     t3, t1, prefix_bad
     li      t1, prefix_caller_s1
-    ld      t3, (CTX_GPR_SAVE + 8)(t2)
+    ld      t3, CTX_GPR(9)(t2)
     bne     t3, t1, prefix_bad
 prefix_pass:
     li      a0, 0

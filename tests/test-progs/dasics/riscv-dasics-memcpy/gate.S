@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "../riscv-dasics-reg-protection/src/context.h"
 
+    .globl __dasics_context_size
+    .equ __dasics_context_size, CTX_SIZE
+
 /* The shared printf register checks use a2/a3 as scratch. memcpy uses a2
  * for its length and a3 for the selected B entry, so use a4/a5 instead. */
 #define PRINTF_FULL_CHECK 1
@@ -80,7 +83,7 @@ a_result:
 checked_memcpy:
     addi    sp, sp, -208
     sd      ra, 0(sp)
-    full_transfer sd, fsd, sp, 16, 112
+    full_stack_transfer sd, fsd
     full_seed
     lla     a3, probe_b_entry
     call    run_memcpy
@@ -89,7 +92,7 @@ checked_memcpy:
 .Lbad_restore:
     li      a0, 0
 .Lrestore_abi:
-    full_transfer ld, fld, sp, 16, 112
+    full_stack_transfer ld, fld
     ld      ra, 0(sp)
     addi    sp, sp, 208
     ret

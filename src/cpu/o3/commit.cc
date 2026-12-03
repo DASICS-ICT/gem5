@@ -1032,8 +1032,11 @@ Commit::commitInsts()
                     feedback.dasicsSaveAddr = head_inst->effAddr;
                     lastCommitedSeqNum[tid] = head_inst->seqNum;
                     DPRINTF(O3RegPressure,
-                            "PRF save-retire tid=%u sn=%llu owner=%llu\n", tid,
-                            head_inst->seqNum, head_inst->dasicsPrefixOwner);
+                            "%s save-retire tid=%u sn=%llu owner=%llu\n",
+                            UnifiedRenameMap::dasicsTraceBank(
+                                head_inst->srcRegIdx(0)),
+                            tid, head_inst->seqNum,
+                            head_inst->dasicsPrefixOwner);
                     continue;
                 }
                 if (head_inst->isDasicsLoad()) {
@@ -1041,8 +1044,10 @@ Commit::commitInsts()
                     // the guest instruction at this PC is still pending.
                     lastCommitedSeqNum[tid] = head_inst->seqNum;
                     DPRINTF(O3RegPressure,
-                            "PRF load-retire tid=%u sn=%llu owner=%llu "
+                            "%s load-retire tid=%u sn=%llu owner=%llu "
                             "arch=%u phys=%u addr=%#x\n",
+                            UnifiedRenameMap::dasicsTraceBank(
+                                head_inst->flattenedDestIdx(0)),
                             tid, head_inst->seqNum,
                             head_inst->dasicsPrefixOwner,
                             head_inst->flattenedDestIdx(0).index(),
@@ -1309,7 +1314,8 @@ Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
         if (!head_inst->isDasicsLoad() &&
             renameMap[tid]->isContextSlot(arch_reg)) {
             DPRINTF(O3RegPressure,
-                    "PRF slot-overwrite tid=%u sn=%llu arch=%u new=%u\n", tid,
+                    "%s slot-overwrite tid=%u sn=%llu arch=%u new=%u\n",
+                    UnifiedRenameMap::dasicsTraceBank(arch_reg), tid,
                     head_inst->seqNum, arch_reg.index(), phys_reg->index());
         }
 #endif
@@ -1330,7 +1336,8 @@ Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
         } else {
             renameMap[tid]->setContextSlot(mapping.archReg, mapping.slotAddr);
             DPRINTF(O3RegPressure,
-                    "PRF slot-commit tid=%u sn=%llu arch=%u addr=%#x\n", tid,
+                    "%s slot-commit tid=%u sn=%llu arch=%u addr=%#x\n",
+                    UnifiedRenameMap::dasicsTraceBank(mapping.archReg), tid,
                     head_inst->seqNum, mapping.archReg.index(),
                     mapping.slotAddr);
         }

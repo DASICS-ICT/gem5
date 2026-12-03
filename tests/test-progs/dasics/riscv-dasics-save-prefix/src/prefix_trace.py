@@ -13,23 +13,19 @@ def require(condition, message):
 
 
 class RetirementTrace:
-    def __init__(self, text, symbols, fetch_stride, *, dual=False):
+    def __init__(self, text, symbols, fetch_stride, *, max_loads=1):
         self.text = text
         self.symbols = symbols
         self.fetch_stride = fetch_stride
 
         injected = set()
         for kind, sn, owner in re.findall(
-            r"PRF (save|load)-inject tid=0 sn=(\d+) owner=(\d+) ", text
+            r"(?:PRF|FPR) (save|load)-inject tid=0 sn=(\d+) owner=(\d+) ", text
         ):
-            offsets = (
-                (1, 2)
-                if dual and kind == "load" and fetch_stride == 3
-                else (1,)
-            )
+            last = min(fetch_stride - 1, max_loads) if kind == "load" else 1
             require(
                 int(owner) % fetch_stride == 0
-                and int(owner) - int(sn) in offsets,
+                and 1 <= int(owner) - int(sn) <= last,
                 f"Wrong {kind} prefix {sn} for guest {owner}",
             )
             require(sn not in injected, f"Duplicate prefix {sn}")

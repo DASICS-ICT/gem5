@@ -795,11 +795,13 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
                      !new_inst->waitingForDasicsSave,
                  "Unexpected DASICS SAVE borrower %llu", new_inst->seqNum);
         dep.borrower = new_inst;
-        DPRINTF(O3RegPressure,
-                "PRF borrow-wait tid=%u owner=%llu "
-                "operands_ready=%u\n",
-                new_inst->threadNumber, new_inst->seqNum,
-                new_inst->readyToIssue());
+        DPRINTF(
+            O3RegPressure,
+            "%s borrow-wait tid=%u owner=%llu "
+            "operands_ready=%u\n",
+            UnifiedRenameMap::dasicsTraceBank(new_inst->flattenedDestIdx(0)),
+            new_inst->threadNumber, new_inst->seqNum,
+            new_inst->readyToIssue());
     }
 #endif
     if (new_inst->isMemRef()) {
@@ -1098,8 +1100,10 @@ InstructionQueue::scheduleReadyInsts()
             if (issuing_inst->isDasicsSaveBorrower) {
                 assert(!issuing_inst->waitingForDasicsSave);
                 DPRINTF(O3RegPressure,
-                        "PRF borrow-issue tid=%u owner=%llu phys=%u\n", tid,
-                        issuing_inst->seqNum,
+                        "%s borrow-issue tid=%u owner=%llu phys=%u\n",
+                        UnifiedRenameMap::dasicsTraceBank(
+                            issuing_inst->flattenedDestIdx(0)),
+                        tid, issuing_inst->seqNum,
                         issuing_inst->renamedDestIdx(0)->index());
             }
 #endif
@@ -1720,8 +1724,9 @@ InstructionQueue::addIfReady(const DynInstPtr &inst)
         assert(dep.borrower == inst);
 
         DPRINTF(O3RegPressure,
-                "PRF borrow-release tid=%u save=%llu owner=%llu "
+                "%s borrow-release tid=%u save=%llu owner=%llu "
                 "operands_ready=%u\n",
+                UnifiedRenameMap::dasicsTraceBank(inst->flattenedDestIdx(0)),
                 inst->threadNumber, dep.save, dep.owner, inst->readyToIssue());
         inst->waitingForDasicsSave = false;
         dep = {};

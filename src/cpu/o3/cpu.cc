@@ -1188,7 +1188,7 @@ DynInstPtr
 CPU::makeDasicsSave(const DynInstPtr &borrower, const RegId &arch_reg,
                     PhysRegIdPtr old_phys)
 {
-    assert(old_phys && old_phys->is(IntRegClass));
+    assert(old_phys && old_phys->is(arch_reg.classValue()));
     assert(!borrower->hasDasicsPrefix());
     DynInstPtr save =
         makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst(arch_reg), 1);
@@ -1202,7 +1202,8 @@ CPU::makeDasicsLoad(const DynInstPtr &owner, const RegId &arch_reg,
                     Addr slot_addr, unsigned remaining_sources)
 {
     const auto op = RiscvISA::dasicsLoadInst(arch_reg, slot_addr);
-    const uint32_t bit = 1U << arch_reg.index();
+    const uint64_t bit = uint64_t{1}
+                         << UnifiedRenameMap::dasicsMaskBit(arch_reg);
     assert(!(owner->dasicsLoadArchMask & bit));
     DynInstPtr load = makeDasicsPrefix(owner, op, remaining_sources);
     load->setDasicsLoad();

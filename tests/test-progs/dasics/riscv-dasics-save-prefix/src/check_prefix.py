@@ -166,8 +166,9 @@ def check_retirement(events, case):
     trace, symbols = events.text, events.symbols
     one, pc, retired = events.one, events.pc, events.retired
 
-    bounds = case in ("bounds", "bounds-s1")
-    saved_arch = 9 if case == "bounds-s1" else 8
+    bounds = case in ("bounds", "bounds-s1", "gpr")
+    saved_arch = symbols.get("prefix_arch", 9 if case == "bounds-s1" else 8)
+    pressure_reg = symbols.get("prefix_pressure_reg", 7)
     if bounds:
         # Any one of B's adjacent integer writes can exhaust the FIFO.
         borrower_pc = one(
@@ -204,7 +205,7 @@ def check_retirement(events, case):
     require(b_phys != held, "The callee did not replace the caller's mapping")
 
     borrow = one(
-        rf"PRF borrow tid=0 sn={owner} pc={borrower_pc} arch=7 "
+        rf"PRF borrow tid=0 sn={owner} pc={borrower_pc} arch={pressure_reg} "
         rf"old=\d+ new={held} gen={gen}\b"
     )
     wait = one(rf"PRF borrow-wait tid=0 owner={owner} operands_ready=1\b")
@@ -255,11 +256,11 @@ def check_retirement(events, case):
     ordered(owner_retire, slot_commit, leave_retire, freed)
     next_pc = int(borrower_pc, 16) + 4
     if bounds and next_pc < symbols["prefix_pressure_end"]:
-        # The next pressure write supersedes the borrower's x7 mapping.
+        # The next pressure write supersedes the borrower's mapping.
         # Its retirement returns the borrowed register independently of LEAVE.
         replaced = one(rf"PRF retire tid=0 sn=(\d+) pc={next_pc:#x}\b")
         mapping = one(
-            rf"PRF rename tid=0 sn={replaced[1]} pc={next_pc:#x} arch=7 "
+            rf"PRF rename tid=0 sn={replaced[1]} pc={next_pc:#x} arch={pressure_reg} "
             rf"old={held} new=\d+\b"
         )
         ordered(borrow, mapping, replaced)
@@ -273,8 +274,11 @@ def check_retirement(events, case):
         )
 
     if bounds:
-        if saved_arch == 9:
+        if case == "bounds-s1":
             check_s1_recovery(events, gen, leave_retire)
+        elif case == "gpr":
+            check_gpr_protection(events, gen, held, saved_arch)
+            check_store_reload(events, saved_arch, leave_retire)
         check_save_bounds(
             events, borrower_pc, inject, sq, issue, owner_retire, leave_retire
         )
@@ -746,13 +750,11 @@ def check_readback(events, name, address, value):
     ordered(access, comparison, compared)
 
 
-def check_bounds_setup(events, slot_offset):
+def check_bounds_setup(events):
     symbols = events.symbols
     slot = events.pc("save_address")
     require(
-        symbols["prefix_save_address"]
-        == symbols["context_frame"] + slot_offset
-        and symbols["prefix_slot_sentinel"] != symbols["prefix_caller_value"],
+        symbols["prefix_slot_sentinel"] != symbols["prefix_caller_value"],
         "Expected a distinct sentinel in A's selected save slot",
     )
     output = symbols["output_buffer"]
@@ -863,39 +865,77 @@ def check_s1_recovery(events, generation, leave):
     check_readback(
         events,
         "resident_slot",
-        hex(events.symbols["context_frame"] + 40),
+        hex(events.symbols["prefix_save_address"] - 8),
         pc("resident_sentinel"),
     )
 
-    # The internal LOAD shares the store's PC. Follow both dynamic IDs so
-    # the guest store must consume the physical value returned for x9.
+    load_retire, store_retire = check_store_reload(events, 9, leave)
+    ordered(
+        leave, read, load_retire, store_retire, retired("verify_resident_slot")
+    )
+    print(
+        f"A read s0=0x401 on its original P{resident}. Its slot retained its sentinel."
+    )
+
+
+def check_store_reload(events, arch, leave):
+    # The internal LOAD and consuming guest store share a PC.
+    pc, one, retired = events.pc, events.one, events.retired
     require(
-        events.text.count("PRF load-inject ") == 1, "Expected only the s1 LOAD"
+        events.text.count("PRF load-inject ") == 1,
+        f"Expected only the x{arch} LOAD",
     )
     first, slot = pc("first_read"), pc("save_address")
     load_inject = one(
         rf"PRF load-inject tid=0 sn=(\d+) owner=(\d+) pc={first} "
-        rf"arch=9 new=(\d+) addr={slot}\b"
+        rf"arch={arch} new=(\d+) addr={slot}\b"
     )
     load, owner, phys = load_inject.groups()
+    consumer = one(
+        rf"PRF load-consumer tid=0 sn={owner} src=1 phys={phys} ready=[01]\b"
+    )
+    value = pc("caller_value")
     load_result = one(
-        rf"PRF load-result tid=0 sn={load} phys={phys} addr={slot} value=0x402\b"
+        rf"PRF load-result tid=0 sn={load} phys={phys} addr={slot} value={value}\b"
     )
     load_retire = one(
-        rf"PRF load-retire tid=0 sn={load} owner={owner} arch=9 phys={phys} addr={slot}\b"
+        rf"PRF load-retire tid=0 sn={load} owner={owner} arch={arch} phys={phys} addr={slot}\b"
     )
     stored = store_data(
-        events, first, owner, phys, "0x402", pc("result_address")
+        events, first, owner, phys, value, pc("result_address")
     )
     owner_retire = retired("first_read", owner)
+    ordered(load_inject, consumer, stored, owner_retire)
     ordered(load_inject, load_result, stored, owner_retire)
-    ordered(
-        leave, read, load_retire, owner_retire, retired("verify_resident_slot")
-    )
+    ordered(leave, load_retire, owner_retire)
     print(
-        f"A read s0=0x401 on its original P{resident}; LOAD {load} restored "
-        f"s1=0x402 to P{phys} for store {owner}. The s0 slot retained its sentinel."
+        f"LOAD {load} restored x{arch}={value} from {slot} to P{phys} for store {owner}."
     )
+    return load_retire, owner_retire
+
+
+def check_gpr_protection(events, generation, phys, arch):
+    pc, retired = events.pc, events.retired
+    single = rf"PRF protect tid=0 sn={generation} arch=(\d+) phys=(\d+)\b"
+    require(
+        re.findall(single, events.text) == [(str(arch), phys)],
+        "The committed CSR mask did not protect exactly the selected register",
+    )
+    mask = executed_operands(events, "mask_write", hex(1 << arch))
+    init = retired("caller_init")
+    events.one(
+        rf"PRF rename tid=0 sn={init[1]} pc={pc('caller_init')} "
+        rf"arch={arch} old=\d+ new={phys}\b"
+    )
+    protect = retired("protect", generation)
+    read = retired("entry_read")
+    events.one(
+        rf"Execute: Processing PC \({pc('entry_read')}=>\S+, "
+        rf"\[tid:0\] \[sn:{read[1]}\]\.\n"
+        r"[^\n]*RegFile: Setting int register \d+ to (?:0x)?0\b"
+    )
+    ordered(mask, protect, read, retired("callee_write"))
+    ordered(init, protect)
 
 
 def check_store_bounds(events):
@@ -1264,6 +1304,43 @@ def check_load_squash(events, leave_slot, leave, save, *, rmw):
     )
 
 
+def check_frame(symbols, case, archived):
+    base = symbols["context_frame"]
+    size = symbols["context_frame_end"] - base
+    require(
+        size == 512 or (archived and size == 256),
+        f"Unexpected trusted frame size: {size} bytes",
+    )
+    # Archived guests packed the saved registers at +40. The shared frame
+    # places x8 and x9 at +56 and +64 according to their architectural index.
+    s0 = base + (40 if size == 256 else 56)
+    if case.startswith("fpr"):
+        require(
+            size == 512, "Floating-point spills require the shared RV64 frame"
+        )
+    elif case == "gpr":
+        arch = symbols["prefix_arch"]
+        require(
+            size == 512
+            and 1 <= arch <= 31
+            and symbols["prefix_mask_value"] == 1 << arch
+            and symbols["prefix_save_address"] == base + 8 * (arch - 1),
+            "The CSR mask or ABI slot does not match the selected integer register",
+        )
+    elif case.startswith("dual-"):
+        require(
+            symbols["prefix_s0_slot"] == s0
+            and symbols["prefix_s1_slot"] == s0 + 8,
+            "Dual SAVE slots do not match the frame ABI",
+        )
+    else:
+        slot = s0 + 8 if case.startswith("bounds-s1") else s0
+        require(
+            symbols["prefix_save_address"] == slot,
+            "SAVE slot does not match the frame ABI",
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1280,6 +1357,16 @@ def main():
             "bounds-store",
             "bounds-s1",
             "bounds-s1-store",
+            "gpr",
+            "gpr-t0",
+            "fpr",
+            "fpr-save-squash",
+            "fpr-fma-free0",
+            "fpr-fma-free1",
+            "fpr-fma-same",
+            "fpr-fma-squash",
+            "fpr-fma-replay",
+            "fpr-mixed-fsd",
             "dual-load-free0",
             "dual-load-free1",
             "dual-load-same",
@@ -1297,10 +1384,22 @@ def main():
     parser.add_argument("--trace", type=Path, help="check an existing trace")
     args = parser.parse_intermixed_args()
     dual = args.case.startswith("dual-load-")
-    bounds = args.case.startswith("bounds")
+    fp = args.case.startswith("fpr")
+    bounds = args.case.startswith("bounds") or args.case in ("gpr", "gpr-t0")
     denied_store = bounds and args.case.endswith("-store")
     s1_bounds = args.case.startswith("bounds-s1")
     trace = args.trace
+    output = subprocess.check_output(
+        [args.nm, "--defined-only", args.elf], text=True
+    )
+    symbols = {
+        name: int(address, 16)
+        for address, _, name in (row.split() for row in output.splitlines())
+    }
+    if args.case == "gpr-t0":
+        require(symbols.get("prefix_arch") == 5, "Expected a t0 test ELF")
+        args.case = "gpr"
+    check_frame(symbols, args.case, archived=trace is not None)
     if trace is None:
         if not (args.gem5 and args.config and args.outdir):
             parser.error(
@@ -1311,6 +1410,7 @@ def main():
         if (
             bounds
             or dual
+            or fp
             or args.case
             in (
                 "load-squash",
@@ -1320,7 +1420,7 @@ def main():
             )
         ):
             flags += ",IEW"
-        if bounds or dual:
+        if bounds or dual or fp:
             flags += ",Faults"
         result = subprocess.run(
             [
@@ -1330,6 +1430,7 @@ def main():
                 f"--debug-flags={flags}",
                 f"--debug-file={trace.name}",
                 args.config,
+                *(["--float-regs", "48"] if fp else []),
                 args.elf,
             ],
             stdout=subprocess.PIPE,
@@ -1347,13 +1448,6 @@ def main():
             "Guest did not reach its semihosting exit",
         )
 
-    output = subprocess.check_output(
-        [args.nm, "--defined-only", args.elf], text=True
-    )
-    symbols = {
-        name: int(address, 16)
-        for address, _, name in (row.split() for row in output.splitlines())
-    }
     if dual:
         names = ["prefix_dual_read"]
         if args.case == "dual-load-squash":
@@ -1370,6 +1464,37 @@ def main():
     if args.case in ("first-rmw", "first-rmw-squash"):
         check_first_rmw_elf(
             args.nm, args.elf, symbols, args.case == "first-rmw-squash"
+        )
+    if args.case == "gpr":
+        arch = symbols["prefix_arch"]
+        entry = (
+            (arch << 20)
+            | (arch << 15)
+            | (6 << 12)
+            | (symbols["prefix_entry_result_reg"] << 7)
+            | 0x33
+        )
+        words = subprocess.check_output(
+            [args.nm.removesuffix("nm") + "objdump", "-d", args.elf], text=True
+        )
+        for name, word in (("protect", 0x0000308B), ("entry_read", entry)):
+            require(
+                re.search(
+                    rf"^ *{symbols['prefix_' + name]:x}:\s+{word:08x}\b",
+                    words,
+                    re.M,
+                ),
+                f"Unexpected instruction in {name}",
+            )
+        csr = re.search(
+            rf"^ *{symbols['prefix_mask_write']:x}:\s+([0-9a-f]{{8}})\b",
+            words,
+            re.M,
+        )
+        # Ignore rs1, which varies when protecting the scratch register.
+        require(
+            csr and int(csr[1], 16) & ~(31 << 15) == 0x8B501073,
+            "Expected csrw DASICS_PROREG_MASK,rs1",
         )
     if denied_store:
         probe = symbols["fault_probe"]
@@ -1395,7 +1520,7 @@ def main():
         boot = re.search(r"PRF retire tid=0 sn=(\d+) pc=0x80000000\b", first)
         require(boot, "Missing initial guest retirement")
         fetch_stride = int(boot[1])
-        allowed = (2, 3) if args.trace else (3,)
+        allowed = (2, 3, 4) if args.trace else (4,)
         require(
             fetch_stride in allowed, f"Unexpected Fetch stride {fetch_stride}"
         )
@@ -1409,14 +1534,48 @@ def main():
                 and cpu.getboolean("dasicsSaveProbe"),
                 "Expected the SAVE probe with ROB128 and 56 integer registers",
             )
-            if dual:
+            if args.case == "gpr":
+                require(
+                    cpu.getint("dasicsNumBorrowCandidates") == 31,
+                    "Expected all 31 borrow candidates",
+                )
+            if fp:
+                require(
+                    fetch_stride == 4 and cpu.getint("numPhysFloatRegs") == 48,
+                    "Expected three prefix slots and 48 floating registers",
+                )
+                entry = f"with PC ({symbols['trusted_entry']:#x}=>"
+                first = next((line for line in stream if entry in line), "")
+                require(
+                    first, "Missing trusted entry for floating register probe"
+                )
+                events = RetirementTrace(
+                    first + stream.read(), symbols, fetch_stride, max_loads=3
+                )
+                if args.case == "fpr-fma-replay":
+                    from check_fpr_replay import check_fpr_replay
+
+                    check_fpr_replay(events)
+                elif args.case == "fpr":
+                    from check_fpr_single import check_fpr_single
+
+                    check_fpr_single(events)
+                elif args.case == "fpr-save-squash":
+                    from check_fpr_save_squash import check_fpr_save_squash
+
+                    check_fpr_save_squash(events)
+                else:
+                    from check_fpr_multi import check_fpr_multi
+
+                    check_fpr_multi(events, args.case)
+            elif dual:
                 from check_dual import check_dual
 
                 first = next(
                     (line for line in stream if "PRF protect " in line), ""
                 )
                 events = RetirementTrace(
-                    first + stream.read(), symbols, fetch_stride, dual=True
+                    first + stream.read(), symbols, fetch_stride, max_loads=2
                 )
                 check_dual(events, args.case)
             elif bounds:
@@ -1427,7 +1586,7 @@ def main():
                 events = RetirementTrace(
                     first + stream.read(), symbols, fetch_stride
                 )
-                check_bounds_setup(events, 48 if s1_bounds else 40)
+                check_bounds_setup(events)
                 if denied_store:
                     check_store_bounds(events)
                 else:

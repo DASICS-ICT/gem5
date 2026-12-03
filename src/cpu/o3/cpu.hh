@@ -562,8 +562,8 @@ class CPU : public BaseCPU
         return thread[tid]->getTC();
     }
 
-    /** DASICS reserves N-2 and N-1 for Rename before each fetched op N. */
-    static constexpr InstSeqNum FetchSeqStride = USE_DASICS ? 3 : 1;
+    /** Leave room for up to three source restores before a fetched op. */
+    static constexpr InstSeqNum FetchSeqStride = USE_DASICS ? 4 : 1;
 
     /** The next sequence number to allocate at Fetch. */
     InstSeqNum globalSeqNum;

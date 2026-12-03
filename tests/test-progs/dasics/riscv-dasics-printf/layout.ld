@@ -50,7 +50,7 @@ SECTIONS
     .printf_context ALIGN(4096) (NOLOAD) :
     {
         __dasics_context_base = .;
-        . += 256;
+        . += __dasics_context_size;
     }
     .printf_stack ALIGN(4096) (NOLOAD) :
     {

@@ -19,6 +19,8 @@ namespace RiscvISA
 {
 
 #if USE_DASICS
+/** Canonical RV64 operand for a hardware spill: x1-x31 or f0-f31. */
+RegId dasicsSaveReg(const RegId &reg);
 /** Byte offset of the hardware-saveable register in the trusted RV64 frame. */
 Addr dasicsSaveSlotOffset(const RegId &reg);
 

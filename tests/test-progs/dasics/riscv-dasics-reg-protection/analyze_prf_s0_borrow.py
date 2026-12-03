@@ -18,7 +18,10 @@ from prf_pressure_analyze import (
     decode_prf,
     lines,
 )
-from prf_pressure_pair_layout import inspect_pair
+from prf_pressure_pair_layout import (
+    inspect_pair,
+    saved_offset,
+)
 from run_prf_call_pair import model
 from run_prf_pressure import cache_path
 
@@ -209,7 +212,7 @@ def measure_case(batch, tag, elf, symbols, int_regs=56):
     send = one(events["send"], **packet)["tick"]
     response = one(events["response"], **packet)["tick"]
     cache = cache_path(trace, symbols, send, response)
-    slot = symbols["context_frame"] + 40
+    slot = symbols["context_frame"] + saved_offset(symbols, 8)
     saves, loads = (
         prefixes(events, name, start["sn"], end["sn"], slot, first_read)
         for name in ("save", "load")

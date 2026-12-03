@@ -2,6 +2,8 @@
 SAVE_CASE ?= squash
 DUAL_LOAD_CASES := dual-load-free0 dual-load-free1 dual-load-same \
     dual-load-squash dual-load-replay dual-load-fault
+FPR_COMBINATION_CASES := fpr-fma-free0 fpr-fma-free1 fpr-fma-same \
+    fpr-fma-squash fpr-fma-replay fpr-mixed-fsd
 ifeq ($(SAVE_CASE),squash)
 PROGRAM := riscv-dasics-save-prefix
 else ifeq ($(SAVE_CASE),retire)
@@ -16,10 +18,32 @@ else ifeq ($(SAVE_CASE),first-rmw-squash)
 PROGRAM := riscv-dasics-save-first-rmw-squash
 else ifeq ($(SAVE_CASE),leave-squash)
 PROGRAM := riscv-dasics-save-leave-squash
+else ifeq ($(SAVE_CASE),fpr)
+PROGRAM := riscv-dasics-save-fpr
+FPR_INDEX ?= 8
+ifneq ($(origin OUT),command line)
+override OUT := ../build/$(PROGRAM)-f$(FPR_INDEX).elf
+endif
+else ifneq ($(filter gpr gpr-t0,$(SAVE_CASE)),)
+PROGRAM := riscv-dasics-save-gpr
+GPR_INDEX ?= 5
+ifeq ($(SAVE_CASE),gpr-t0)
+ifneq ($(GPR_INDEX),5)
+$(error Use SAVE_CASE=gpr to select a GPR other than t0)
+endif
+endif
+ifneq ($(origin OUT),command line)
+# Each one-bit mask has a distinct ELF, including when invoked from the root.
+override OUT := ../build/$(PROGRAM)-x$(GPR_INDEX).elf
+endif
 else ifneq ($(filter bounds bounds-store bounds-s1 bounds-s1-store,$(SAVE_CASE)),)
 PROGRAM := riscv-dasics-save-$(SAVE_CASE)
 else ifneq ($(filter $(DUAL_LOAD_CASES),$(SAVE_CASE)),)
 PROGRAM := riscv-dasics-save-$(SAVE_CASE)
+else ifneq ($(filter $(FPR_COMBINATION_CASES),$(SAVE_CASE)),)
+PROGRAM := riscv-dasics-save-$(SAVE_CASE)
+else ifeq ($(SAVE_CASE),fpr-save-squash)
+PROGRAM := riscv-dasics-save-fpr-save-squash
 else
 $(error Unknown SAVE_CASE=$(SAVE_CASE))
 endif
@@ -51,9 +75,30 @@ endif
 ifneq ($(filter bounds-store bounds-s1 bounds-s1-store,$(SAVE_CASE)),)
 $(OUT): riscv-dasics-save-bounds.S
 endif
+ifneq ($(filter gpr gpr-t0,$(SAVE_CASE)),)
+CFLAGS += -DGPR_INDEX=$(GPR_INDEX)
+LDFLAGS += -Wl,--defsym,prefix_result_address=output_buffer+8
+ifeq ($(GPR_INDEX),2)
+LDFLAGS += -Wl,--defsym,prefix_caller_value=a_stack_top \
+    -Wl,--defsym,prefix_callee_value=b_stack_top
+endif
+endif
 ifneq ($(filter $(DUAL_LOAD_CASES),$(SAVE_CASE)),)
 CFLAGS += $(CPPFLAGS)
 $(OUT): riscv-dasics-save-dual-load.S $(COMMON)/dual-pressure.inc
+endif
+ifeq ($(SAVE_CASE),fpr)
+CFLAGS += -DFPR_INDEX=$(FPR_INDEX)
+endif
+ifneq ($(filter $(FPR_COMBINATION_CASES),$(SAVE_CASE)),)
+CFLAGS += $(CPPFLAGS)
+$(OUT): riscv-dasics-save-fpr-combination.S
+endif
+ifeq ($(SAVE_CASE),fpr-fma-replay)
+$(OUT): fpr-replay.inc
+endif
+ifeq ($(SAVE_CASE),fpr-mixed-fsd)
+LDFLAGS += -Wl,--defsym,prefix_mixed_address=output_buffer+16
 endif
 ifeq ($(SAVE_CASE),dual-load-replay)
 $(OUT): dual-replay.inc
@@ -62,6 +107,7 @@ ifeq ($(SAVE_CASE),dual-load-fault)
 $(OUT): dual-fault.inc
 endif
 $(OUT): $(COMMON)/runtime.inc $(COMMON)/context.h $(COMMON)/link.ld
+$(OUT): ../../../../../include/gem5/asm/riscv/dasics_frame.h
 
 ifeq ($(CPU),v5_full)
 override GEM5_CONFIG := $(abspath config.py)

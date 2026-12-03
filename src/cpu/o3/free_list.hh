@@ -78,8 +78,8 @@ class SimpleFreeList
     std::queue<PhysRegIdPtr> freeRegs;
 
 #if USE_DASICS
-    // Integer FIFO membership across all threads sharing this free list.
-    std::vector<bool> intRegInFreeList;
+    // FIFO membership uses class-local indices; each bank owns its own list.
+    std::vector<bool> inFreeList;
 #endif
 
   public:
@@ -91,15 +91,17 @@ class SimpleFreeList
     addReg(PhysRegIdPtr reg)
     {
 #if USE_DASICS
-        if (reg->is(IntRegClass)) {
+        const bool integer = reg->is(IntRegClass);
+        if (integer || reg->is(FloatRegClass)) {
             const auto idx = reg->index();
-            if (idx >= intRegInFreeList.size()) {
-                intRegInFreeList.resize(idx + 1);
+            if (idx >= inFreeList.size()) {
+                inFreeList.resize(idx + 1);
             }
-            panic_if(intRegInFreeList[idx],
-                     "Integer P%u is already on the free list", idx);
-            intRegInFreeList[idx] = true;
-            DPRINTF(FreeList, "Enqueue integer P%u\n", idx);
+            panic_if(inFreeList[idx], "%s P%u is already on the free list",
+                     integer ? "Integer" : "Float", idx);
+            inFreeList[idx] = true;
+            DPRINTF(FreeList, "Enqueue %s P%u\n",
+                    integer ? "integer" : "float", idx);
         }
 #endif
         freeRegs.push(reg);
@@ -120,12 +122,15 @@ class SimpleFreeList
         assert(!freeRegs.empty());
         PhysRegIdPtr free_reg = freeRegs.front();
 #if USE_DASICS
-        if (free_reg->is(IntRegClass)) {
+        const bool integer = free_reg->is(IntRegClass);
+        if (integer || free_reg->is(FloatRegClass)) {
             const auto idx = free_reg->index();
-            panic_if(idx >= intRegInFreeList.size() || !intRegInFreeList[idx],
-                     "Integer P%u is missing from free-list membership", idx);
-            intRegInFreeList[idx] = false;
-            DPRINTF(FreeList, "Dequeue integer P%u\n", idx);
+            panic_if(idx >= inFreeList.size() || !inFreeList[idx],
+                     "%s P%u is missing from free-list membership",
+                     integer ? "Integer" : "Float", idx);
+            inFreeList[idx] = false;
+            DPRINTF(FreeList, "Dequeue %s P%u\n",
+                    integer ? "integer" : "float", idx);
         }
 #endif
         freeRegs.pop();

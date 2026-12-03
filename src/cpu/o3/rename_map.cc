@@ -121,10 +121,11 @@ SimpleRenameMap::rename(const RegId& arch_reg)
 
 #if USE_DASICS
 UnifiedRenameMap::RenameInfo
-UnifiedRenameMap::borrowIntReg(const RegId &reg, PhysRegIdPtr held)
+UnifiedRenameMap::borrowReg(const RegId &reg, PhysRegIdPtr held)
 {
-    assert(reg.is(IntRegClass) && reg.getNumPinnedWrites() == 0);
-    assert(!held->isPinned());
+    assert(reg.is(IntRegClass) || reg.is(FloatRegClass));
+    assert(reg.getNumPinnedWrites() == 0);
+    assert(held && held->is(reg.classValue()) && !held->isPinned());
     assert(held->getNumPinnedWritesToComplete() == 0);
     RenameInfo result{held, lookup(reg), isRegUnreadable(reg)};
     assert(result.prevPhysReg != held &&

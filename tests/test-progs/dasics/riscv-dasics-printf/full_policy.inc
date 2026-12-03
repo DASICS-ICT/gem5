@@ -4,10 +4,19 @@
 #define FULL_SAVED 0,1,2,3,4,5,6,7,8,9,10,11
 #define FULL_TEMP  0,1,2,3,4,5,6
 
-    .macro full_transfer ip, fp, base, int_offset, fp_offset
+    /* The C caller's private stack frame packs the saved ABI registers. */
+    .macro full_stack_transfer ip, fp
     .irp i,FULL_SAVED
-    \ip     s\i,  (\int_offset + 8 * \i)(\base)
-    \fp     fs\i, (\fp_offset + 8 * \i)(\base)
+    \ip     s\i,  (16 + 8 * \i)(sp)
+    \fp     fs\i, (112 + 8 * \i)(sp)
+    .endr
+    .endm
+
+    /* The shared DASICS frame is indexed by architectural register number. */
+    .macro full_context_transfer ip, fp
+    .irp n,CTX_CALLEE_SAVED_REGS
+    \ip     x\n, CTX_GPR(\n)(ra)
+    \fp     f\n, CTX_FPR(\n)(ra)
     .endr
     .endm
 
@@ -22,7 +31,7 @@ roi_save_start:
 #endif
 .Lfull_enter:
 #if SOFTWARE_REGS
-    full_transfer sd, fsd, ra, CTX_GPR_SAVE, CTX_FPR_SAVE
+    full_context_transfer sd, fsd
     .irp i,FULL_SAVED
     li      s\i, 0
     .endr
@@ -65,7 +74,7 @@ roi_restore_start:
 #endif
 .Lfull_leave:
 #if SOFTWARE_REGS
-    full_transfer ld, fld, ra, CTX_GPR_SAVE, CTX_FPR_SAVE
+    full_context_transfer ld, fld
 #else
 gate_leave:
     .word   0x0000500b              /* LEAVE */

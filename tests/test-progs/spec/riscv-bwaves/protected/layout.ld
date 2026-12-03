@@ -34,7 +34,7 @@ SECTIONS
     .pow_context ALIGN(4096) (NOLOAD) :
     {
         __dasics_context_base = .;
-        . += 256;
+        . += __dasics_context_size;
     }
     .pow_stack ALIGN(4096) (NOLOAD) :
     {
@@ -55,6 +55,6 @@ ASSERT(b_pow_guard == __pow_b_ro_start &&
        b_pow_exp_table + 2224 <= __pow_b_ro_end,
        "Private guard and libm tables must lie inside B's read-only bound")
 ASSERT(__pow_b_ro_end <= __dasics_context_base &&
-       __dasics_context_base + 256 <= __dasics_stack_bottom &&
+       __dasics_context_base + __dasics_context_size <= __dasics_stack_bottom &&
        __dasics_stack_top <= _end,
        "B's stack and A's context must fit below the process break")

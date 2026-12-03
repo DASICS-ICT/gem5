@@ -19,6 +19,10 @@ from measure import (
     write_json,
 )
 from prf_pressure_analyze import lines
+from prf_pressure_pair_layout import (
+    saved_offset,
+    stack_transfer,
+)
 from run_prf_call_pair import model
 from run_prf_pressure import cache_path
 
@@ -37,6 +41,9 @@ LABELS = (
     "marginal_cold_word",
     "marginal_hot_word",
     "context_frame",
+    "context_frame_end",
+    "prefix_s0_slot",
+    "prefix_s1_slot",
     "prefix_pressure_begin",
     "prefix_pressure_end",
 )
@@ -53,10 +60,25 @@ def image(path, software):
         text = trusted.data()
         gate = labels["protected_gate"] - trusted["sh_addr"]
         restore = labels["marginal_cold_load"] + 4 - trusted["sh_addr"]
+        slots = [saved_offset(labels, reg) for reg in (8, 9)]
+        for i, offset in enumerate(slots):
+            require(
+                labels[f"prefix_s{i}_slot"]
+                == labels["context_frame"] + offset,
+                f"Wrong s{i} slot in {path}",
+            )
         if software:
             # sd s0/s1 and clear them before entry; ld s0/s1 on return.
-            enter_words = (0x0282B423, 0x0292B823, 0x413, 0x493)
-            exit_words = (0x0282B403, 0x0302B483)
+            enter_words = (
+                stack_transfer(8, slots[0], True),
+                stack_transfer(9, slots[1], True),
+                0x413,
+                0x493,
+            )
+            exit_words = tuple(
+                stack_transfer(reg, offset, False)
+                for reg, offset in zip((8, 9), slots)
+            )
         else:
             enter_words, exit_words = (0x0030300B,), (0x0000500B,)
         for offset, words in ((gate + 8, enter_words), (restore, exit_words)):
@@ -109,6 +131,61 @@ def check_operands(trace, operations):
     require(seen == pcs.keys(), "Missing measured operation at Execute")
 
 
+def software_transfers(trace, events, window, labels):
+    """Follow the measured sd source into the SQ and each ld to writeback."""
+    frame = labels["context_frame"]
+    stores, loads = {}, {}
+    for i in range(2):
+        slot = labels[f"prefix_s{i}_slot"]
+        store = one(window, pc=labels["protected_gate"] + 8 + 4 * i)
+        load = one(window, pc=labels["marginal_cold_load"] + 4 + 4 * i)
+        mem = dict(sn=load["sn"], pc=load["pc"], addr=slot, size=8)
+        one(events["send"], **mem)
+        response = one(events["response"], **mem)
+        stores[store["sn"]] = (slot, 0x401 + i)
+        loads[load["sn"]] = (slot, 0x401 + i, response["tick"])
+
+    evidence = {}
+    with lines(trace) as source:
+        for line in source:
+            if "Executing store PC" in line:
+                sn = int(line.rsplit("[sn:", 1)[1].split("]", 1)[0])
+                if sn in stores:
+                    slot, value = stores[sn]
+                    require(
+                        next(source).rstrip().endswith(f"has data {frame:#x}")
+                        and next(source)
+                        .rstrip()
+                        .endswith(f"has data {value:#x}")
+                        and re.search(
+                            rf"Doing write to store idx \d+, addr {slot:#x} "
+                            rf"\| storeHead:\d+ \[sn:{sn}\]",
+                            next(source),
+                        ),
+                        f"Software sd {sn} did not write {value:#x} to {slot:#x}",
+                    )
+                    evidence[sn] = dict(op="sd", addr=slot, value=value)
+            elif "PRF response tid=0 sn=" in line:
+                sn = int(line.split(" sn=", 1)[1].split()[0])
+                if sn in loads:
+                    slot, value, tick = loads[sn]
+                    require(
+                        re.search(
+                            rf"RegFile: Setting int register \d+ to {value:#x}\b",
+                            next(source),
+                        ),
+                        f"Software ld {sn} did not write back {value:#x}",
+                    )
+                    evidence[sn] = dict(
+                        op="ld", addr=slot, value=value, tick=tick
+                    )
+    require(
+        evidence.keys() == stores.keys() | loads.keys(),
+        "Missing software gate memory operation",
+    )
+    return [dict(sn=sn, **evidence[sn]) for sn in sorted(evidence)]
+
+
 def prefix_evidence(events, start, end, labels, allowed):
     guest_retire = events["retire"]
     details = {}
@@ -139,7 +216,7 @@ def prefix_evidence(events, start, end, labels, allowed):
                     events["save-resident"], sn=sn, phys=req["phys"]
                 )
                 arch = resident["arch"]
-                slot = labels["context_frame"] + 40 + 8 * (arch - 8)
+                slot = labels[f"prefix_s{arch - 8}_slot"]
                 require(
                     resident["addr"] == slot
                     and req["free"] == 0
@@ -166,7 +243,7 @@ def prefix_evidence(events, start, end, labels, allowed):
                 transfer.update(sq=sq, permit=permit, issue=issue)
             else:
                 arch = req["arch"]
-                slot = labels["context_frame"] + 40 + 8 * (arch - 8)
+                slot = labels[f"prefix_s{arch - 8}_slot"]
                 result = one(
                     events["load-result"],
                     sn=sn,
@@ -302,6 +379,13 @@ def read_case(directory, mode, capacity):
         dram_commands=cache["dram_command_ticks"],
         prefixes=transfers,
     )
+    if (
+        mode == "sw"
+        and labels["context_frame_end"] - labels["context_frame"] == 512
+    ):
+        detail["software_transfers"] = software_transfers(
+            trace, events, window, labels
+        )
     return row, detail, (labels, body), settings, [r["pc"] for r in window]
 
 

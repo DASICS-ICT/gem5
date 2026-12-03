@@ -2,8 +2,8 @@
 #define PRF_PRESSURE 1
 #include "runtime.inc"
 
-    .equ prefix_s0_slot, context_frame + CTX_GPR_SAVE
-    .equ prefix_s1_slot, prefix_s0_slot + 8
+    .equ prefix_s0_slot, context_frame + CTX_GPR(8)
+    .equ prefix_s1_slot, context_frame + CTX_GPR(9)
     .equ prefix_caller_s0, 0x401
     .equ prefix_caller_s1, 0x402
 
@@ -55,8 +55,8 @@ protected_gate:
     csrr    t0, CSR_DASICS_CONTEXT_BASE
     sd      ra, CTX_RA(t0)
 #if PRF_DUAL_SOFTWARE
-    sd      s0, CTX_GPR_SAVE(t0)
-    sd      s1, (CTX_GPR_SAVE + 8)(t0)
+    sd      s0, CTX_GPR(8)(t0)
+    sd      s1, CTX_GPR(9)(t0)
     li      s0, 0
     li      s1, 0
 #else
@@ -73,8 +73,8 @@ return_gate:
 marginal_cold_load:
     fld     ft3, 0(a4)
 #if PRF_DUAL_SOFTWARE
-    ld      s0, CTX_GPR_SAVE(t0)
-    ld      s1, (CTX_GPR_SAVE + 8)(t0)
+    ld      s0, CTX_GPR(8)(t0)
+    ld      s1, CTX_GPR(9)(t0)
 #else
     .word   0x0000500b              /* leave */
 #endif

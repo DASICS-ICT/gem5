@@ -37,6 +37,15 @@ def stack_transfer(reg, offset, store, fp=False):
     return offset << 20 | base | reg << 7 | (0x07 if fp else 0x03)
 
 
+def saved_offset(symbols, reg, *, fp=False):
+    """Use the frame in this ELF, including 256-byte archived workloads."""
+    size = symbols["context_frame_end"] - symbols["context_frame"]
+    if size == 256:
+        return (136 if fp else 40) + 8 * SAVED.index(reg)
+    require(size == 512, f"Unexpected DASICS frame size {size}")
+    return 256 + 8 * reg if fp else 8 * (reg - 1)
+
+
 def pcrel_target(pc, hi, lo):
     return (
         pc
@@ -72,12 +81,10 @@ def gate_image(elf_path, syms, hardware):
     )
     syms["caller_transfer"] = a + 4
     gate, end = syms["protected_gate"], syms["trusted_code_end"]
-    sw_policy = [
-        stack_transfer(r, 40 + i * 8, True) for i, r in enumerate(SAVED)
-    ]
+    sw_policy = [stack_transfer(r, saved_offset(syms, r), True) for r in SAVED]
     sw_policy += [r << 7 | 0x13 for r in SAVED]
     sw_policy += [
-        stack_transfer(r, 40 + i * 8, False) for i, r in enumerate(SAVED)
+        stack_transfer(r, saved_offset(syms, r), False) for r in SAVED
     ]
     hw_policy = [0xFFF0300B, 0x0000500B]
     policy = set(sw_policy + hw_policy)
@@ -117,11 +124,11 @@ def gate_image(elf_path, syms, hardware):
     require(
         actual == expected, "Incorrect integer gate entry or return policy"
     )
-    for i, reg in enumerate(SAVED):
+    for reg in SAVED:
+        offset = saved_offset(syms, reg, fp=True)
         for store in (False, True):
             require(
-                common.count(stack_transfer(reg, 136 + i * 8, store, fp=True))
-                == 1,
+                common.count(stack_transfer(reg, offset, store, fp=True)) == 1,
                 "Incorrect floating-point gate policy",
             )
     return common, data[gate - base : end - base]

@@ -53,6 +53,17 @@ def configuration(rob_entries, int_regs):
     return PRESSURE_CONFIGS[key], []
 
 
+def require_current_frame(path):
+    """Reject stale pressure ELFs before launching a new simulation."""
+    with path.open("rb") as src:
+        table = ELFFile(src).get_section_by_name(".symtab")
+        begin, end = (
+            table.get_symbol_by_name(name)[0]["st_value"]
+            for name in ("context_frame", "context_frame_end")
+        )
+    require(end - begin == 512, f"{path}: rebuild for the 512-byte frame ABI")
+
+
 def inspect_image(path, count, *, hardware=True):
     with path.open("rb") as src:
         elf = ELFFile(src)
@@ -266,6 +277,7 @@ def cache_path(trace, symbols, send, response):
 
 
 def run_simulation(directory, elf, rob_entries=96, int_regs=128):
+    require_current_frame(elf)
     script, options = configuration(rob_entries, int_regs)
     config_script = REPO / "configs/dasics" / script
     directory.mkdir()

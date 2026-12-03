@@ -30,7 +30,7 @@ SECTIONS
     .dasics_frame ALIGN(4096) (NOLOAD) :
     {
         __dasics_context_base = .;
-        . += 256;
+        . += __dasics_context_size;
     }
     .dasics_stack ALIGN(4096) (NOLOAD) :
     {
@@ -58,5 +58,5 @@ ASSERT(dasics_fmod_body == __dasics_untrusted_start &&
        dasics_fmod_error < __dasics_untrusted_end, "Invalid fmod code layout")
 ASSERT(__dasics_ro_start == dasics_fmod_table &&
        __dasics_ro_end - __dasics_ro_start == 256, "Invalid fmod lookup table")
-ASSERT(__dasics_context_base + 256 <= __dasics_stack_bottom &&
+ASSERT(__dasics_context_base + __dasics_context_size <= __dasics_stack_bottom &&
        __dasics_stack_top <= _end, "Invalid private stack or context frame")

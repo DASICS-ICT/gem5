@@ -4,6 +4,8 @@ CC := $(CROSS_COMPILE)gcc
 ABI := -march=rv64gc -mabi=lp64d
 LIBC := $(shell $(CC) $(ABI) -print-file-name=libc.a)
 BUILD := build
+CONTEXT := ../riscv-dasics-reg-protection/src/context.h \
+    ../../../../include/gem5/asm/riscv/dasics_frame.h
 FULL_MODES := full-sw full-hw full-check-sw full-check-hw
 
 .PHONY: all roi full
@@ -28,15 +30,15 @@ $(BUILD)/roi_loop.o: roi_loop.S ../../../../include/gem5/asm/generic/m5ops.h | $
 
 $(BUILD)/gate-plain.o: protected := 0
 $(BUILD)/gate-protected.o: protected := 1
-$(BUILD)/gate-plain.o $(BUILD)/gate-protected.o: gate.S ../riscv-dasics-reg-protection/src/context.h | $(BUILD)
+$(BUILD)/gate-plain.o $(BUILD)/gate-protected.o: gate.S $(CONTEXT) | $(BUILD)
 	$(CC) $(ABI) -DPROTECTED=$(protected) -c -o $@ $<
 
 $(BUILD)/gate-roi-sw.o: software := 1
 $(BUILD)/gate-roi-hw.o: software := 0
-$(BUILD)/gate-roi-sw.o $(BUILD)/gate-roi-hw.o: gate.S ../riscv-dasics-reg-protection/src/context.h | $(BUILD)
+$(BUILD)/gate-roi-sw.o $(BUILD)/gate-roi-hw.o: gate.S $(CONTEXT) | $(BUILD)
 	$(CC) $(ABI) -DPROTECTED=1 -DPRINTF_ROI=1 -DSOFTWARE_REGS=$(software) -c -o $@ $<
 
-$(addprefix $(BUILD)/gate-,$(addsuffix .o,$(FULL_MODES))): gate.S full_policy.inc ../riscv-dasics-reg-protection/src/context.h | $(BUILD)
+$(addprefix $(BUILD)/gate-,$(addsuffix .o,$(FULL_MODES))): gate.S full_policy.inc $(CONTEXT) | $(BUILD)
 	$(CC) $(ABI) -DPROTECTED=1 -DPRINTF_ROI=1 -DPRINTF_FULL=1 \
 	    -DSOFTWARE_REGS=$(if $(filter %-sw.o,$@),1,0) \
 	    -DPRINTF_FULL_CHECK=$(if $(findstring -check-,$@),1,0) -c -o $@ $<

@@ -17,15 +17,17 @@ from measure import (
 from run_prf_pressure import (
     FLAGS,
     configuration,
+    require_current_frame,
 )
 
 
 def run_case(directory, capacity, gate, candidates):
-    directory.mkdir()
-    out = directory / "m5out"
     elf = (
         TEST_DIR / "build/prf-dual" / ("sw.elf" if gate == "sw" else "hw.elf")
     )
+    require_current_frame(elf)
+    directory.mkdir()
+    out = directory / "m5out"
     script, options = configuration(128, capacity)
     command = [
         str(REPO / "build/RISCV_DASICS/gem5.opt"),

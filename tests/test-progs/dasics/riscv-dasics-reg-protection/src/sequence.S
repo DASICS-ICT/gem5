@@ -8,10 +8,12 @@
 #endif
 #if SEQUENCE_FULL
 #define SAVED_INDICES 0,1,2,3,4,5,6,7,8,9,10,11
+#define SAVED_REG_NUMBERS CTX_CALLEE_SAVED_REGS
 #define SEQUENCE_MASK 0xfff
 #define SEQUENCE_GATE_BYTES 384
 #else
 #define SAVED_INDICES 3
+#define SAVED_REG_NUMBERS 19
 #define SEQUENCE_MASK 0x008
 #define SEQUENCE_GATE_BYTES 128
 #endif
@@ -207,11 +209,11 @@ user_done:
 
 #if SEQUENCE_SOFTWARE
     .macro transfer_saved int_op, fp_op
-    .irp i,SAVED_INDICES
-    \int_op s\i, (CTX_GPR_SAVE + 8 * \i)(t0)
+    .irp n,SAVED_REG_NUMBERS
+    \int_op x\n, CTX_GPR(\n)(t0)
     .endr
-    .irp i,SAVED_INDICES
-    \fp_op fs\i, (CTX_FPR_SAVE + 8 * \i)(t0)
+    .irp n,SAVED_REG_NUMBERS
+    \fp_op  f\n, CTX_FPR(\n)(t0)
     .endr
     .endm
 #endif

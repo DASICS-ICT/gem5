@@ -7,6 +7,8 @@ OBJCOPY := $(CROSS_COMPILE)objcopy
 ABI := -march=rv64gc -mabi=lp64d
 LIBC := $(shell $(CC) $(ABI) -print-file-name=libc.a)
 BUILD := build
+CONTEXT := ../riscv-dasics-reg-protection/src/context.h \
+    ../../../../include/gem5/asm/riscv/dasics_frame.h
 
 .DELETE_ON_ERROR:
 .PHONY: all
@@ -37,7 +39,7 @@ $(BUILD)/roi_loop.o: roi_loop.S ../../../../include/gem5/asm/generic/m5ops.h | $
 
 $(BUILD)/gate-sw.o: software := 1
 $(BUILD)/gate-hw.o: software := 0
-$(BUILD)/gate-sw.o $(BUILD)/gate-hw.o: gate.S ../riscv-dasics-printf/full_policy.inc ../riscv-dasics-reg-protection/src/context.h | $(BUILD)
+$(BUILD)/gate-sw.o $(BUILD)/gate-hw.o: gate.S ../riscv-dasics-printf/full_policy.inc $(CONTEXT) | $(BUILD)
 	$(CC) $(ABI) -DSOFTWARE_REGS=$(software) -c -o $@ $<
 
 $(BUILD)/%.elf: $(BUILD)/gate-%.o $(BUILD)/main.o $(BUILD)/roi_loop.o $(BUILD)/private-memcpy.o layout.ld

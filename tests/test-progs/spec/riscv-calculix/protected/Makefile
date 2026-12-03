@@ -87,7 +87,7 @@ $(PRIVATE)/gate-gf.o: hw := 1
 $(PRIVATE)/gate-sw.o $(PRIVATE)/gate-gf.o: $(PROTECTED)gate.S \
         $(PROTECTED)../../../dasics/riscv-dasics-reg-protection/src/context.h \
         $(SELF) | $(PRIVATE)
-	$(CC) $(ABI) -DUSE_INT_PROREG=$(hw) -DUSE_FP_PROREG=$(hw) -c "$<" -o "$@"
+	$(CC) $(ABI) -MMD -DUSE_INT_PROREG=$(hw) -DUSE_FP_PROREG=$(hw) -c "$<" -o "$@"
 
 $(OUT_DIR)/calculix-%.elf: $(PRIVATE)/gate-%.o $(PRIVATE_OBJECTS) \
         $(APP_OBJECTS) $(APP_DIR)/build.mk $(PROTECTED)link.ld $(SELF)
@@ -101,4 +101,6 @@ check-layout: $(OUT_DIR)/calculix-sw.elf $(OUT_DIR)/calculix-gf.elf
 check-sw check-gf: check-%: $(OUT_DIR)/calculix-%.elf | check-layout
 	python3 "$(PROTECTED)check.py" "$*" --elf "$<" \
 	    --outdir "$(RUN_DIR)/$*" --assets "$(APP_DIR)/.."
+
+-include $(PRIVATE)/gate-sw.d $(PRIVATE)/gate-gf.d
 endif

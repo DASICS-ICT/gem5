@@ -10,7 +10,7 @@
 
     .equ prefix_caller_value, 0x401
     .equ prefix_callee_value, 0x101
-    .equ prefix_save_address, context_frame + CTX_GPR_SAVE
+    .equ prefix_save_address, context_frame + CTX_GPR(8)
     .equ prefix_borrower_value, prefix_cold_word
 #ifdef FIRST_RMW
     .equ prefix_result_value, prefix_caller_value + 1
@@ -24,7 +24,7 @@ trusted_entry:
     li      t5, prefix_callee_value
     la      t0, context_frame
     li      t1, 0x55
-    sd      t1, CTX_GPR_SAVE(t0)
+    sd      t1, CTX_GPR(8)(t0)
     li      s0, prefix_caller_value
     .word   0x0010300b              /* proreg.g.i s0 */
     .globl gate_call, return_gate
@@ -102,7 +102,7 @@ prefix_verify_result:
     li      t1, prefix_caller_value
 #endif
 prefix_check_slot:
-    ld      t3, CTX_GPR_SAVE(t0)
+    ld      t3, CTX_GPR(8)(t0)
 prefix_verify_slot:
     bne     t3, t1, prefix_bad
     feq.d   t3, ft3, ft1

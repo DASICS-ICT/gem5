@@ -63,10 +63,12 @@ $(PRIVATE)/gate-sw.o $(PRIVATE)/gate-hw.o: $(GATE_DIR)gate.S \
     $(GATE_DIR)../../../../dasics/riscv-dasics-printf/full_policy.inc \
     $(GATE_DIR)../../../../dasics/riscv-dasics-reg-protection/src/context.h \
     $(SELF) | $(PRIVATE)
-	$(CC) $(ABI) -DSOFTWARE_REGS=$(software) -c "$<" -o "$@"
+	$(CC) $(ABI) -MMD -DSOFTWARE_REGS=$(software) -c "$<" -o "$@"
 
 $(OUT_DIR)/calculix-%.elf: $(PRIVATE)/gate-%.o $(APP_OBJECTS) \
     $(PRIVATE)/body.o $(GATE_DIR)layout.ld $(APP_DIR)/build.mk $(SELF)
 	@$(FC) $(ABI) -O2 -static -Wl,-T,"$(GATE_DIR)layout.ld",-Map,"$@.map" \
 	    -o "$@" $(APP_OBJECTS) "$(PRIVATE)/body.o" "$<" $(LIBS)
+
+-include $(PRIVATE)/gate-sw.d $(PRIVATE)/gate-hw.d
 endif

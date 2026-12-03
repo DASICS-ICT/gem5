@@ -148,8 +148,8 @@ SECTIONS
            "Untrusted code exceeds one page")
     ASSERT(context_frame == ADDR(.dasics_context),
            "Context frame must start at its private page base")
-    ASSERT(context_frame_end - context_frame == 256,
-           "Context frame must occupy 256 bytes")
+    ASSERT(context_frame_end - context_frame == 512,
+           "Context frame must occupy 512 bytes")
     ASSERT(__bss_end <= ORIGIN(ram) + LENGTH(ram),
            "Image exceeds its Sv39 leaf table window")
 }

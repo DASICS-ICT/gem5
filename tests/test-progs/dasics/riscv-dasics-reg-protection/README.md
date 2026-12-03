@@ -96,7 +96,7 @@ PTE 的 A/D 位在进入 U 态前设置，页表建立不纳入后续调用测�
 | --- | --- |
 | 可信 A 代码 | U 态可读、可执行；UMainBound 只覆盖该代码区 |
 | B 代码 | 独立代码页，U 态可读、可执行 |
-| `.dasics_context` | 独立 4 KiB 页，U 态可读写、不可执行；开头放置 256 字节保存帧 |
+| `.dasics_context` | 独立 4 KiB 页，U 态可读写、不可执行，开头放置 512 字节共享保存帧 |
 | A 栈 | 独立 4 KiB 页，U 态可读写、不可执行 |
 | `.bss.b_stack` | 独立 4 KiB 页，U 态可读写、不可执行；静态分配并复用 |
 | 输入、输出 | 独立数据区域，U 态可读写、不可执行；调用时由 LibBound 限制 B 的权限 |
@@ -116,19 +116,44 @@ LibCfg 和 JumpCfg，并对五个数据页使用同一偏移的不同标记检�
 
 ## 上下文保存帧
 
-保存帧位于 `.dasics_context` 页首，CSR 指向其起始地址。
-入口门写入保存帧，返回门读取并恢复；每次调用复用同一保存帧。
+软件门和硬件 SAVE/LOAD 共用 `DASICS_CONTEXT_BASE` 指向的帧。下表的 `n`
+是 RISC-V 架构寄存器编号，每个槽保存 8 字节原始值。[共享 ABI 定义](../../../../include/gem5/asm/riscv/dasics_frame.h)
 
-| 偏移（字节） | 大小（字节） | 内容 |
-| --- | --- | --- |
-| 0 | 8 | A 的 `ra` |
-| 8 | 8 | A 的 `sp` |
-| 16 | 8 | A 的 `gp` |
-| 24 | 8 | A 的 `tp` |
-| 32 | 8 | A 的 `fcsr`，使用 8 字节槽位 |
-| 40–135 | 96 | `s0–s11`，每个寄存器 8 字节 |
-| 136–231 | 96 | `fs0–fs11`，每个寄存器 8 字节 |
-| 232–255 | 24 | 对齐填充 |
+| 寄存器 | 相对基址的字节偏移 | 示例 |
+| --- | ---: | --- |
+| `x1–x31` | `8 × (n − 1)` | `ra +0`、`sp +8`、`s0 +56`、`s1 +64`、`s2 +136` |
+| `fcsr` | `248` | 占用一个 8 字节槽 |
+| `f0–f31` | `256 + 8 × n` | `f0 +256`、`fs0 +320`、`fs1 +328`、`fs2 +400` |
+
+启用 O3 借号后，符合条件的单目的整数 ALU 或标量浮点运算在本类空闲表耗尽时，
+可以借用同类受保护的物理号。整数压力配置的 `--borrow-candidates N` 按
+`s0`、`s1`、其余可写整数寄存器的架构编号排序。0、1、2 和 31 分别对应
+关闭整数借号、仅 `s0`、`s0/s1` 和全部可写 GPR。浮点候选为 `f0–f31`。
+一条恢复 LOAD 对应一个不同的源寄存器，`x8` 与 `f8` 分别恢复；
+三个源均驻留内存的 FMA 会在客体前插入三条 LOAD。内部搬运使用 64 位原始值。
+切换到此 ABI 时须重编调用门及 ELF；
+使用 256 字节帧的历史实验可在提交 `736e37ea03` 复现。
+
+在单 hart `v5_full` 上，单比特回归使用 `PROREG.G.C` 保护指定寄存器，
+检查 B 的首次读取、硬件 SAVE 使用的原值和槽地址，以及 LEAVE 后 A 首次读取的恢复值。
+以下命令验证 `t0(x5)`。把 `GPR_INDEX` 改为 1 到 31 可选择其他寄存器。
+
+```bash
+make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=gpr GPR_INDEX=5
+```
+
+浮点短测使用 48 个浮点物理寄存器，位于 `PROREG.F.C` 掩码高半部的第
+`FPR_INDEX` 位选择 `f0–f31`。以下命令分别检查单源原始位和三源 FMA。
+
+```bash
+make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=fpr FPR_INDEX=8
+make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=fpr-fma-free0
+```
+
+上述回归验证的是 Rename 能看到的指令源操作数。模拟器通过 `ThreadContext`
+隐式读取参数的路径（例如 semihosting、SE 系统调用）尚未接入按需恢复。
+在小整数物理寄存器池中，同时保留许多旧值时，队首需要整数目的号的
+`ld` 会等待普通空闲表。这个组合的前进性仍待验证。
 
 ## 调用契约
 

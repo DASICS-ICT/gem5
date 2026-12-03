@@ -206,12 +206,12 @@ roi_work_end:
     csrr    t0, CSR_DASICS_CONTEXT_BASE
     la      t1, context_frame
     bne     t0, t1, user_finish
-    ld      t2, CTX_GPR_SAVE(t0)
+    ld      t2, CTX_GPR(8)(t0)
 #if GATE_MODE >= GATE_SAVE
     /* The last call has s0=1. PROREG leaves its zeroed frame slot alone. */
     li      t1, 1 - roi_int_proreg
     bne     t2, t1, user_finish
-    ld      t2, CTX_FPR_SAVE(t0)
+    ld      t2, CTX_FPR(8)(t0)
 #if USE_FP_PROREG
     bnez    t2, user_finish         /* The FP gate leaves this slot untouched. */
 #else
@@ -220,7 +220,7 @@ roi_work_end:
 #endif
 #else
     bnez    t2, user_finish
-    ld      t2, CTX_FPR_SAVE(t0)
+    ld      t2, CTX_FPR(8)(t0)
     bnez    t2, user_finish
 #endif
     li      a0, 23

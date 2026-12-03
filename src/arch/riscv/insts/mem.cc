@@ -29,6 +29,7 @@
 
 #include "arch/riscv/insts/mem.hh"
 
+#include <array>
 #include <sstream>
 #include <string>
 
@@ -36,6 +37,7 @@
 #include "arch/generic/memhelpers.hh"
 #include "arch/riscv/Dasics.hh"
 #include "arch/riscv/mmu.hh"
+#include "arch/riscv/regs/float.hh"
 #include "arch/riscv/regs/int.hh"
 #include "mem/packet_access.hh"
 
@@ -57,10 +59,12 @@ namespace
 class DasicsContextAccess : public MemInst
 {
   protected:
-    DasicsContextAccess(const char *mnem, OpClass op_class)
+    DasicsContextAccess(const char *mnem, OpClass op_class, const RegId &reg)
         : MemInst(mnem, 0, op_class)
     {
-        flags[IsInteger] = true;
+        // Both banks transfer raw bits. The register class determines the
+        // execution resource; an internal copy has no FP arithmetic effects.
+        flags[reg.is(FloatRegClass) ? IsFloating : IsInteger] = true;
         flags[IsMicroop] = true;
         memAccessFlags = MMU::DoubleWordAlign;
     }
@@ -83,7 +87,8 @@ class DasicsContextAccess : public MemInst
     std::string
     generateDisassembly(Addr, const loader::SymbolTable *) const override
     {
-        return mnemonic;
+        const auto &reg = isStore() ? srcRegIdx(0) : destRegIdx(0);
+        return std::string(mnemonic) + "_" + registerName(reg);
     }
 };
 
@@ -93,8 +98,12 @@ class DasicsSave final : public DasicsContextAccess
     RegId srcRegs[1];
 
   public:
-    DasicsSave(const char *mnem, const RegId &arch_reg)
-        : DasicsContextAccess(mnem, MemWriteOp), srcRegs{arch_reg}
+    explicit DasicsSave(const RegId &arch_reg)
+        : DasicsContextAccess("dasics_save",
+                              arch_reg.is(FloatRegClass) ? FloatMemWriteOp
+                                                         : MemWriteOp,
+                              arch_reg),
+          srcRegs{arch_reg}
     {
         setRegIdxArrays(reinterpret_cast<RegIdArrayPtr>(&DasicsSave::srcRegs),
                         nullptr);
@@ -136,15 +145,18 @@ class DasicsLoad final : public DasicsContextAccess
     const Addr slotAddr;
 
   public:
-    DasicsLoad(const char *mnem, const RegId &arch_reg, Addr slot_addr)
-        : DasicsContextAccess(mnem, MemReadOp),
+    DasicsLoad(const RegId &arch_reg, Addr slot_addr)
+        : DasicsContextAccess("dasics_load",
+                              arch_reg.is(FloatRegClass) ? FloatMemReadOp
+                                                         : MemReadOp,
+                              arch_reg),
           destRegs{arch_reg},
           slotAddr(slot_addr)
     {
         setRegIdxArrays(
             nullptr, reinterpret_cast<RegIdArrayPtr>(&DasicsLoad::destRegs));
         _numDestRegs = 1;
-        _numTypedDestRegs[IntRegClass] = 1;
+        _numTypedDestRegs[arch_reg.classValue()] = 1;
         flags[IsLoad] = true;
     }
 
@@ -178,23 +190,26 @@ class DasicsLoad final : public DasicsContextAccess
 const StaticInstPtr &
 dasicsSaveInst(const RegId &arch_reg)
 {
-    static const StaticInstPtr s0 =
-        new DasicsSave("dasics_save_s0", int_reg::S0);
-    static const StaticInstPtr s1 =
-        new DasicsSave("dasics_save_s1", int_reg::S1);
-    panic_if(arch_reg != int_reg::S0 && arch_reg != int_reg::S1,
-             "Invalid DASICS SAVE register");
-    return arch_reg == int_reg::S0 ? s0 : s1;
+    static constexpr unsigned num_gprs = int_reg::NumArchRegs;
+    static const auto saves = [] {
+        std::array<StaticInstPtr, num_gprs + float_reg::NumRegs> ops;
+        for (RegIndex i = 1; i < num_gprs; ++i) {
+            ops[i] = new DasicsSave(intRegClass[i]);
+        }
+        for (RegIndex i = 0; i < float_reg::NumRegs; ++i) {
+            ops[num_gprs + i] = new DasicsSave(floatRegClass[i]);
+        }
+        return ops;
+    }();
+    const auto reg = dasicsSaveReg(arch_reg);
+    const unsigned base = reg.is(FloatRegClass) ? num_gprs : 0;
+    return saves[base + reg.index()];
 }
 
 StaticInstPtr
 dasicsLoadInst(const RegId &arch_reg, Addr slot_addr)
 {
-    panic_if(arch_reg != int_reg::S0 && arch_reg != int_reg::S1,
-             "Invalid DASICS LOAD register");
-    const char *mnem =
-        arch_reg == int_reg::S0 ? "dasics_load_s0" : "dasics_load_s1";
-    return new DasicsLoad(mnem, arch_reg, slot_addr);
+    return new DasicsLoad(dasicsSaveReg(arch_reg), slot_addr);
 }
 #endif
 

@@ -90,6 +90,7 @@ def compare(sw, gf):
         "dasics_fmod_error",
         "dasics_fmod_table",
         "__dasics_context_base",
+        "__dasics_context_size",
         "__dasics_stack_bottom",
         "__dasics_stack_top",
     ):
@@ -97,6 +98,8 @@ def compare(sw, gf):
         if a != b:
             raise ValueError(f"{name}: SW {a:#x}, G+F {b:#x}")
         print(f"{name}: {a:#x}")
+    if left["__dasics_context_size"] != 512:
+        raise ValueError("Expected a 512-byte DASICS context")
     for caller in ("Drand_setSeed", "Drand_value"):
         a, b = call_sites(sw, caller), call_sites(gf, caller)
         if a != b:

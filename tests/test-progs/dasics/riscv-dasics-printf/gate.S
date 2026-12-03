@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "../riscv-dasics-reg-protection/src/context.h"
 
+    .globl __dasics_context_size
+    .equ __dasics_context_size, CTX_SIZE
+
 #if PRINTF_FULL
 #include "full_policy.inc"
 /* The caller's original ra is on A's stack. Reuse it for the trusted frame,
@@ -36,7 +39,7 @@ run_printf:
     sd      ra, 0(sp)
     frcsr   t1
     sd      t1, 8(sp)
-    full_transfer sd, fsd, sp, 16, 112
+    full_stack_transfer sd, fsd
 #else
     addi    sp, sp, -32
     sd      ra, 0(sp)
@@ -76,8 +79,8 @@ run_printf:
     li      t1, 0xbabbaa
     csrw    lib_cfg, t1
 #else
-    sd      s3, CTX_GPR_SAVE(t0)
-    fsd     fs3, CTX_FPR_SAVE(t0)
+    sd      s3, CTX_GPR(19)(t0)
+    fsd     fs3, CTX_FPR(19)(t0)
 #endif
     lla     sp, __dasics_stack_top
     lla     tp, __dasics_b_tp        /* The fixed formatting path reads B's errno. */
@@ -102,8 +105,8 @@ roi_save_start:
 #endif
 .Lenter_policy:
 #if SOFTWARE_REGS
-    sd      s3, CTX_GPR_SAVE(t0)
-    fsd     fs3, CTX_FPR_SAVE(t0)
+    sd      s3, CTX_GPR(19)(t0)
+    fsd     fs3, CTX_FPR(19)(t0)
 #endif
 #else
     lla     t0, probe_b_entry
@@ -161,7 +164,7 @@ roi_restore_start:
 #endif
 .Lreturn_policy:
 #if SOFTWARE_REGS
-    ld      s3, CTX_GPR_SAVE(t0)
+    ld      s3, CTX_GPR(19)(t0)
 #endif
 #endif
 gate_leave:
@@ -169,9 +172,9 @@ gate_leave:
     .word   0x0000500b              /* LEAVE consumes both saved slots. */
 #else
 #if !PRINTF_ROI
-    ld      s3, CTX_GPR_SAVE(t0)
+    ld      s3, CTX_GPR(19)(t0)
 #endif
-    fld     fs3, CTX_FPR_SAVE(t0)
+    fld     fs3, CTX_FPR(19)(t0)
 #endif
 #if PRINTF_ROI
 roi_restore_end:
@@ -196,7 +199,7 @@ a_result:
     ld      tp, CTX_TP(FRAME_BASE)
     ld      ra, 0(sp)
 #if PRINTF_FULL_CHECK
-    full_transfer ld, fld, sp, 16, 112
+    full_stack_transfer ld, fld
     ld      t1, 8(sp)
     fscsr   t1
     addi    sp, sp, 208

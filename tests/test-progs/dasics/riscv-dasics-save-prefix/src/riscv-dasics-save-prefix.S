@@ -2,12 +2,12 @@
 #include "runtime.inc"
 
     .equ prefix_caller_value, 0x401
-    .equ prefix_save_address, context_frame + CTX_GPR_SAVE
+    .equ prefix_save_address, context_frame + CTX_GPR(8)
     .section .text.trusted,"ax",@progbits
 trusted_entry:
     la      t0, context_frame
     li      t1, 0x55
-    sd      t1, CTX_GPR_SAVE(t0)
+    sd      t1, CTX_GPR(8)(t0)
     li      s0, prefix_caller_value
     .word   0x0010300b              /* proreg.g.i s0 */
     .globl gate_call, return_gate
@@ -44,7 +44,7 @@ prefix_writes_end:
     .word   0x0000500b              /* leave */
     li      t2, prefix_caller_value
     bne     s0, t2, .Lbad
-    ld      t1, CTX_GPR_SAVE(t0)
+    ld      t1, CTX_GPR(8)(t0)
     li      t2, 0x55
     bne     t1, t2, .Lbad
     .globl prefix_pass

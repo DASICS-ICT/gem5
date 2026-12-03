@@ -26,7 +26,7 @@ SECTIONS
     .memcpy_context ALIGN(4096) (NOLOAD) :
     {
         __dasics_context_base = .;
-        . += 256;
+        . += __dasics_context_size;
     }
     .memcpy_stack ALIGN(4096) (NOLOAD) :
     {

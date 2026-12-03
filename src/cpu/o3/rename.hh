@@ -225,9 +225,9 @@ class Rename
     void sendToIEW(const DynInstPtr &inst, ThreadID tid);
 
 #if USE_DASICS
-    /** Distinct readable integer sources still backed by context memory. */
-    uint32_t dasicsLoadSourceMask(const DynInstPtr &inst, ThreadID tid) const;
-    /** Select an eligible committed hold, preferring s0 when both qualify. */
+    /** Distinct readable context-backed sources, in DASICS CSR mask order. */
+    uint64_t dasicsLoadSourceMask(const DynInstPtr &inst, ThreadID tid) const;
+    /** Select an eligible committed hold from the configured candidates. */
     std::optional<RegId> dasicsBorrowSource(const DynInstPtr &inst,
                                             ThreadID tid) const;
     /** Transfer recovery to the context slot after this exact SAVE retires. */
@@ -427,6 +427,22 @@ class Rename
                 valid.reset(slot);
             }
 
+            PhysRegIdPtr
+            readableMapping(const RegId &reg) const
+            {
+                const auto slot = slotIndex(reg);
+                return valid.test(slot) && !savedUnreadable[slot]
+                           ? mappings[slot]
+                           : nullptr;
+            }
+
+            bool
+            inContext(const RegId &reg) const
+            {
+                const auto slot = slotIndex(reg);
+                return valid.test(slot) && !mappings[slot];
+            }
+
             template <class Consumer>
             void
             consumeAll(Consumer &consume)
@@ -449,21 +465,22 @@ class Rename
 
       public:
         PhysRegIdPtr
-        readableSavedIntMapping(const RegId &reg) const
+        readableSavedMapping(const RegId &reg) const
         {
-            const auto slot = intSlots.slotIndex(reg);
-            if (!intSlots.valid.test(slot) || intSlots.savedUnreadable[slot]) {
-                return nullptr;
-            }
-            return intSlots.mappings[slot];
+            return reg.is(IntRegClass) ? intSlots.readableMapping(reg)
+                                       : floatSlots.readableMapping(reg);
         }
 
         void
         moveToContextSlot(const RegId &reg, PhysRegIdPtr phys, Addr slot_addr)
         {
             assert(UnifiedRenameMap::isDasicsSaveReg(reg) && phys &&
-                   readableSavedIntMapping(reg) == phys);
-            intSlots.mappings[intSlots.slotIndex(reg)] = nullptr;
+                   readableSavedMapping(reg) == phys);
+            if (reg.is(IntRegClass)) {
+                intSlots.mappings[intSlots.slotIndex(reg)] = nullptr;
+            } else {
+                floatSlots.mappings[floatSlots.slotIndex(reg)] = nullptr;
+            }
             contextSlotAddrs[UnifiedRenameMap::dasicsSaveRegIndex(reg)] =
                 slot_addr;
         }
@@ -472,8 +489,8 @@ class Rename
         savedSlotAddr(const RegId &reg) const
         {
             assert(UnifiedRenameMap::isDasicsSaveReg(reg));
-            const auto slot = intSlots.slotIndex(reg);
-            assert(intSlots.valid.test(slot) && !intSlots.mappings[slot]);
+            assert(reg.is(IntRegClass) ? intSlots.inContext(reg)
+                                       : floatSlots.inContext(reg));
             return contextSlotAddrs[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
         }
 
@@ -491,13 +508,12 @@ class Rename
         {
             if (reg.is(IntRegClass)) {
                 intSlots.save(reg, mapping, unreadable);
-                if (!mapping) {
-                    const auto slot =
-                        UnifiedRenameMap::dasicsSaveRegIndex(reg);
-                    contextSlotAddrs[slot] = slot_addr;
-                }
             } else {
                 floatSlots.save(reg, mapping, unreadable);
+            }
+            if (!mapping) {
+                const auto slot = UnifiedRenameMap::dasicsSaveRegIndex(reg);
+                contextSlotAddrs[slot] = slot_addr;
             }
         }
 

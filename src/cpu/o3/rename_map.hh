@@ -194,8 +194,10 @@ class UnifiedRenameMap
 {
 #if USE_DASICS
   public:
-    static constexpr RegIndex FirstDasicsSaveReg = 8; // s0 (x8), s1 (x9)
-    static constexpr unsigned NumDasicsSaveRegs = 2;
+    static constexpr unsigned NumDasicsIntSaveRegs = 31;
+    static constexpr unsigned NumDasicsFloatSaveRegs = 32;
+    static constexpr unsigned NumDasicsSaveRegs =
+        NumDasicsIntSaveRegs + NumDasicsFloatSaveRegs;
 #endif
 
   private:
@@ -290,29 +292,45 @@ class UnifiedRenameMap
     static bool
     isDasicsSaveReg(const RegId &reg)
     {
-        return reg.is(IntRegClass) && reg.index() >= FirstDasicsSaveReg &&
-               reg.index() < FirstDasicsSaveReg + NumDasicsSaveRegs;
+        return (reg.is(IntRegClass) && reg.index() != 0 &&
+                reg.index() <= NumDasicsIntSaveRegs) ||
+               (reg.is(FloatRegClass) && reg.index() < NumDasicsFloatSaveRegs);
+    }
+
+    static const char *
+    dasicsTraceBank(const RegId &reg)
+    {
+        return reg.is(FloatRegClass) ? "FPR" : "PRF";
+    }
+
+    static unsigned
+    dasicsMaskBit(const RegId &reg)
+    {
+        assert(isDasicsSaveReg(reg));
+        // Match DASICS_PROREG_MASK: x1-x31 occupy bits 1-31, f0-f31 32-63.
+        return reg.is(FloatRegClass) ? 32 + reg.index() : reg.index();
     }
 
     static unsigned
     dasicsSaveRegIndex(const RegId &reg)
     {
-        assert(isDasicsSaveReg(reg));
-        return reg.index() - FirstDasicsSaveReg;
+        // x0 has no backing slot.
+        return dasicsMaskBit(reg) - 1;
     }
 
     /** A null mapping for a borrowable register names its saved slot. */
     bool
     isContextSlot(const RegId &reg) const
     {
-        return isDasicsSaveReg(reg) && !renameMaps[IntRegClass].lookup(reg);
+        return isDasicsSaveReg(reg) &&
+               !renameMaps[reg.classValue()].lookup(reg);
     }
 
     void
     setContextSlot(const RegId &reg, Addr slot_addr)
     {
         contextSlotAddrs[dasicsSaveRegIndex(reg)] = slot_addr;
-        renameMaps[IntRegClass].setEntry(reg, nullptr);
+        renameMaps[reg.classValue()].setEntry(reg, nullptr);
     }
 
     /** The SAVE address is meaningful only for a context-backed mapping. */
@@ -334,8 +352,8 @@ class UnifiedRenameMap
         }
     }
 
-    /** Bind a held, unpinned integer register to the probe's destination. */
-    RenameInfo borrowIntReg(const RegId &reg, PhysRegIdPtr held);
+    /** Bind a held register to a destination of the same register class. */
+    RenameInfo borrowReg(const RegId &reg, PhysRegIdPtr held);
 
     /** Bind an unreadable scalar source to the same raw zero used for x0. */
     PhysRegIdPtr

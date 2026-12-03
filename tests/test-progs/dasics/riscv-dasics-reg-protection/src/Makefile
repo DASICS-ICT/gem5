@@ -12,7 +12,8 @@ ELFS := $(NORMAL_ELFS) $(OUT)-context-read.elf $(OUT)-context-write.elf \
 SEQUENCE_ELFS := $(addprefix $(OUT)-sequence-,sw.elf gf.elf b-read-c.elf c-read-b.elf \
 	b-jump-c.elf c-jump-b.elf)
 SEQUENCE_FULL_ELFS := $(addprefix $(OUT)-sequence-full-,sw.elf gf.elf)
-COMMON := context.h runtime.inc gate.inc link.ld
+FRAME_HEADERS := context.h ../../../../../include/gem5/asm/riscv/dasics_frame.h
+COMMON := $(FRAME_HEADERS) runtime.inc gate.inc link.ld
 PRF_ELFS := $(addprefix ../build/prf-pressure/,k0.elf k12.elf)
 PRF_SOFTWARE_ELFS := $(addprefix ../build/prf-pressure/software/,k0.elf k12.elf)
 PRF_DUAL_ELFS := $(addprefix ../build/prf-dual/,hw.elf sw.elf)
@@ -62,7 +63,7 @@ prf-pressure: $(PRF_ELFS)
 
 prf-dual: $(PRF_DUAL_ELFS)
 
-$(PRF_DUAL_ELFS): prf-dual.S dual-pressure.inc runtime.inc context.h link.ld $(MAKEFILE_LIST)
+$(PRF_DUAL_ELFS): prf-dual.S dual-pressure.inc runtime.inc $(FRAME_HEADERS) link.ld $(MAKEFILE_LIST)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DPRF_DUAL_SOFTWARE=$(if $(filter sw.elf,$(@F)),1,0) $(LDFLAGS) -o $@ $<
 
@@ -131,11 +132,11 @@ $(OUT)-sequence-b-read-c.elf: SEQUENCE_DENY := 1
 $(OUT)-sequence-c-read-b.elf: SEQUENCE_DENY := 2
 $(OUT)-sequence-b-jump-c.elf: SEQUENCE_DENY := 3
 $(OUT)-sequence-c-jump-b.elf: SEQUENCE_DENY := 4
-$(SEQUENCE_ELFS) $(SEQUENCE_FULL_ELFS): sequence.S runtime.inc context.h link.ld $(MAKEFILE_LIST)
+$(SEQUENCE_ELFS) $(SEQUENCE_FULL_ELFS): sequence.S runtime.inc $(FRAME_HEADERS) link.ld $(MAKEFILE_LIST)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DSEQUENCE_DENY=$(SEQUENCE_DENY) $(LDFLAGS) -o $@ $<
 
-$(SEQUENCE_ROI_ELFS) $(SEQUENCE_FULL_ROI_ELFS): sequence.S runtime.inc context.h link.ld $(MAKEFILE_LIST)
+$(SEQUENCE_ROI_ELFS) $(SEQUENCE_FULL_ROI_ELFS): sequence.S runtime.inc $(FRAME_HEADERS) link.ld $(MAKEFILE_LIST)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -I../../../../../include -DSEQUENCE_ROI=1 \
 		-DSEQUENCE_SOFTWARE=$(if $(filter software,$(word 1,$(roi_fields))),1,0) \

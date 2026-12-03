@@ -108,10 +108,12 @@ class BaseO3CPU(BaseCPU):
     renameWidth = Param.Unsigned(8, "Rename width")
     if buildEnv.get("USE_DASICS", False):
         dasicsSaveProbe = Param.Bool(
-            False, "Enable DASICS s0/s1 borrowing and on-demand restore"
+            False,
+            "Enable DASICS scalar register borrowing and on-demand restore",
         )
         dasicsNumBorrowCandidates = Param.Unsigned(
-            2, "Number of borrowable protected registers, in s0, s1 order"
+            2,
+            "Eligible GPR count (0-31): s0, s1, then the remaining x1-x31 in order",
         )
 
     commitToIEWDelay = Param.Cycles(
