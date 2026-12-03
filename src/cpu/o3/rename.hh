@@ -232,6 +232,9 @@ class Rename
                                             ThreadID tid) const;
     /** Transfer recovery to the context slot after this exact SAVE retires. */
     void retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr);
+    /** Observe a failed allocation for a destination or a restored source. */
+    void traceRegWait(const DynInstPtr &head, RegClassType bank,
+                      const RegId *restore = nullptr) const;
     /** Check DASICS permissions and apply the authorized rename operation. */
     void handleDasicsRename(const DynInstPtr &inst, ThreadID tid);
     /** Apply a trusted protect or clear request to this thread's mappings. */

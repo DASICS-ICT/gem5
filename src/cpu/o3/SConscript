@@ -86,6 +86,7 @@ if env['CONF']['BUILD_ISA']:
     DebugFlag('O3FetchTiming')
     DebugFlag('O3Idle')
     DebugFlag('O3RegPressure')
+    DebugFlag('O3RegProgress')
     DebugFlag('ROB')
     DebugFlag('Rename')
     DebugFlag('Scoreboard')

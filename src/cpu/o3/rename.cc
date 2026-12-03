@@ -51,6 +51,7 @@
 #include "cpu/reg_class.hh"
 #include "debug/Activity.hh"
 #include "debug/O3RegPressure.hh"
+#include "debug/O3RegProgress.hh"
 #include "debug/Rename.hh"
 #include "params/BaseO3CPU.hh"
 
@@ -691,6 +692,9 @@ Rename::renameInsts(ThreadID tid)
             const Addr slot = renameMap[tid]->savedSlotAddr(source);
             const auto free = renameMap[tid]->numFreeEntries(cls);
             if (free == 0) {
+                if (GEM5_UNLIKELY(TRACING_ON && debug::O3RegProgress)) {
+                    traceRegWait(inst, cls, &source);
+                }
                 DPRINTF(O3RegPressure,
                         "%s load-wait tid=%u sn=%llu pc=0x%x arch=%u "
                         "addr=%#x dests=%u need=1 free=%u\n",
@@ -841,6 +845,10 @@ Rename::renameInsts(ThreadID tid)
                 // Only SAVE consumed an output credit. The same owner remains
                 // first in program order for this or the next rename cycle.
                 continue;
+            }
+            if (GEM5_UNLIKELY(TRACING_ON && debug::O3RegProgress)) {
+                traceRegWait(inst, IntRegClass);
+                traceRegWait(inst, FloatRegClass);
             }
 #endif
             DPRINTF(Rename,
@@ -1337,6 +1345,20 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
 #endif
         if (mapping_changed) {
             freeList->addReg(prev_reg);
+#if USE_DASICS
+            if (GEM5_UNLIKELY(TRACING_ON && debug::O3RegProgress) &&
+                dasicsSaveProbe &&
+                (prev_reg->is(IntRegClass) || prev_reg->is(FloatRegClass))) {
+                DPRINTF(O3RegProgress,
+                        "regreturn tid=%u bank=%s phys=%u "
+                        "reason=%s sn=%llu\n",
+                        tid, prev_reg->is(IntRegClass) ? "int" : "float",
+                        prev_reg->index(),
+                        entry.renameKind == RenameKind::Leave ? "leave"
+                                                              : "commit",
+                        entry.instSeqNum);
+            }
+#endif
         }
         if (prev_reg->is(FloatRegClass)) {
             ++stats.fpReturned;
@@ -1348,6 +1370,78 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
 }
 
 #if USE_DASICS
+void
+Rename::traceRegWait(const DynInstPtr &head, RegClassType bank,
+                     const RegId *restore) const
+{
+    const ThreadID tid = head->threadNumber;
+    const unsigned need = restore ? 1 : head->numDestRegs(bank);
+    const unsigned free = renameMap[tid]->numFreeEntries(bank);
+    if (!dasicsSaveProbe || need <= free) {
+        return;
+    }
+
+    // Sample live instructions at the allocation decision, before IEW and
+    // Commit tick. A prefix may precede its owner at the same PC.
+    unsigned olderRob = 0, olderOutsideRob = 0;
+    for (const auto &inst : cpu->instList) {
+        if (inst->threadNumber == tid && inst->seqNum < head->seqNum &&
+            !inst->isSquashed() && !inst->isCommitted()) {
+            if (inst->isInROB()) {
+                ++olderRob;
+            } else {
+                ++olderOutsideRob;
+            }
+        }
+    }
+
+    // A retired history entry can still hold a protected P. Only regreturn
+    // records an actual enqueue, after the retirement feedback is applied.
+    const auto &msg = fromCommit->commitInfo[tid];
+    const InstSeqNum feedback = msg.squash ? 0 : msg.doneSeqNum;
+    const auto retired = commit_ptr->lastRetiredSeqNum(tid);
+    unsigned history = 0, feedbackHistory = 0, retiredHistory = 0;
+    for (const auto &entry : historyBuffer[tid]) {
+        if (entry.instSeqNum < head->seqNum) {
+            ++history;
+            if (entry.archReg.is(bank)) {
+                feedbackHistory += entry.instSeqNum <= feedback;
+                retiredHistory += entry.instSeqNum <= retired;
+            }
+        }
+    }
+    const auto held = std::count_if(
+        candidates.begin(), candidates.end(),
+        [bank](const auto &c) { return c.held && c.phys->is(bank); });
+    const auto &cleanup = freeingInProgress[tid];
+    const auto squashReturns =
+        std::count_if(cleanup.begin(), cleanup.end(),
+                      [bank](const auto &p) { return p->is(bank); });
+    // This is an instantaneous observation; an external redirect or interrupt
+    // can still change the state.
+    const bool quiet = !free && !olderRob && !olderOutsideRob && !history &&
+                       !squashReturns && !saveProbe.save && !msg.squash &&
+                       !msg.robSquashing && emptyROB[tid];
+    int arch = -1;
+    if (restore) {
+        arch = restore->index();
+    } else if (head->numDestRegs() == 1 && head->destRegIdx(0).is(bank)) {
+        arch = head->destRegIdx(0).index();
+    }
+    DPRINTF(O3RegProgress,
+            "regwait tid=%u sn=%llu pc=%#x op=%s bank=%s "
+            "path=%s need=%u free=%u held=%u older_rob=%u "
+            "older_outside_rob=%u older_history=%u feedback_sn=%llu "
+            "feedback_history=%u squash_returns=%u save_sn=%llu "
+            "no_source_visible=%u arch=%d retired_history=%u "
+            "rob_empty_feedback=%u\n",
+            tid, head->seqNum, head->pcState().instAddr(),
+            head->staticInst->getName(), bank == IntRegClass ? "int" : "float",
+            restore ? "restore" : "dest", need, free, held, olderRob,
+            olderOutsideRob, history, feedback, feedbackHistory, squashReturns,
+            saveProbe.save, quiet, arch, retiredHistory, emptyROB[tid]);
+}
+
 void
 Rename::retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr)
 {
@@ -1961,6 +2055,21 @@ Rename::checkSignalsAndUpdate(ThreadID tid)
             freeList->addReg(*reg_it);
             ++reg_it;
         }
+#if USE_DASICS
+        // Keep the actual FIFO enqueues together in the FreeList trace.
+        if (GEM5_UNLIKELY(TRACING_ON && debug::O3RegProgress) &&
+            dasicsSaveProbe) {
+            for (const auto &p : freeingInProgress[tid]) {
+                if (p->is(IntRegClass) || p->is(FloatRegClass)) {
+                    DPRINTF(O3RegProgress,
+                            "regreturn tid=%u bank=%s "
+                            "phys=%u reason=squash\n",
+                            tid, p->is(IntRegClass) ? "int" : "float",
+                            p->index());
+                }
+            }
+        }
+#endif
         freeingInProgress[tid].clear();
     }
 

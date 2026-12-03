@@ -214,6 +214,13 @@ class Commit
     /** Returns the number of free ROB entries for a specific thread. */
     size_t numROBFreeEntries(ThreadID tid);
 
+    /** Retirement watermark for observations made before Commit ticks. */
+    InstSeqNum
+    lastRetiredSeqNum(ThreadID tid) const
+    {
+        return lastCommitedSeqNum[tid];
+    }
+
     /** Generates an event to schedule a squash due to a trap. */
     void generateTrapEvent(ThreadID tid, Fault inst_fault);
 
