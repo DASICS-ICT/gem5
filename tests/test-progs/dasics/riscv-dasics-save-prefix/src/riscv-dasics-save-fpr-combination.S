@@ -39,7 +39,9 @@ trusted_entry:
     li      t0, prefix_f9_value
     fmv.d.x fs1, t0
     li      t0, prefix_f18_value
+prefix_roi_start:
     fmv.d.x fs2, t0
+prefix_roi_protect:
     .word   0x0070400b              /* proreg.f.i fs0,fs1,fs2 */
 #endif
     .globl gate_call, return_gate
@@ -105,6 +107,7 @@ prefix_verify_result:
 #endif
     frcsr   t2
     li      t1, prefix_fcsr_value
+prefix_verify_fcsr:
     bne     t2, t1, prefix_bad
 #ifdef FPR_SAME
     /* A real invalid FMA must accrue NV alongside the original flags. */
@@ -117,6 +120,16 @@ prefix_invalid_fma:
     li      t1, (prefix_fcsr_value | 0x10)
     bne     t2, t1, prefix_bad
 #endif
+#ifdef FPR_BORROW_ROI
+    /* A validates the architectural values with either borrowing policy. */
+    .irp n,8,9,18
+prefix_roi_read_f\n:
+    fmv.x.d t1, f\n
+    li      t0, prefix_f\n\()_value
+prefix_roi_check_f\n:
+    bne     t1, t0, prefix_bad
+    .endr
+#else
     csrr    t2, CSR_DASICS_CONTEXT_BASE
     ld      t1, CTX_FPR(8)(t2)
     li      t0, prefix_f8_value
@@ -132,6 +145,7 @@ prefix_invalid_fma:
     ld      t1, CTX_FPR(18)(t2)
     li      t0, prefix_f18_value
     bne     t1, t0, prefix_bad
+#endif
 #endif
 prefix_pass:
     li      a0, 0
@@ -192,4 +206,5 @@ prefix_pressure_begin:
         .endr
     .endr
 prefix_pressure_end:
+prefix_b_ret:
     ret

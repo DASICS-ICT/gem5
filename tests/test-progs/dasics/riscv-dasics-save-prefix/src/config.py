@@ -12,11 +12,16 @@ from riscv_dasics_o3_v5_full import PROFILE
 if __name__ == "__m5_main__":
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--float-regs", type=int)
+    parser.add_argument(
+        "--no-borrow",
+        action="store_true",
+        help="keep protected values in their physical registers",
+    )
     args, remaining = parser.parse_known_args()
     cpu = PROFILE["cpu"] | {
         "numROBEntries": 128,
         "numPhysIntRegs": 56,
-        "dasicsSaveProbe": True,
+        "dasicsSaveProbe": not args.no_borrow,
         "dasicsNumBorrowCandidates": 31,
     }
     if args.float_regs is not None:

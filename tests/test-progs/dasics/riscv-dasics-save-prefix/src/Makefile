@@ -4,6 +4,7 @@ DUAL_LOAD_CASES := dual-load-free0 dual-load-free1 dual-load-same \
     dual-load-squash dual-load-replay dual-load-fault
 FPR_COMBINATION_CASES := fpr-fma-free0 fpr-fma-free1 fpr-fma-same \
     fpr-fma-squash fpr-fma-replay fpr-mixed-fsd
+
 ifeq ($(SAVE_CASE),squash)
 PROGRAM := riscv-dasics-save-prefix
 else ifeq ($(SAVE_CASE),retire)
@@ -48,6 +49,12 @@ else
 $(error Unknown SAVE_CASE=$(SAVE_CASE))
 endif
 include ../../riscv-dasics-csr/src/Makefile
+
+.PHONY: fpr-borrow-roi
+# Share the pressure and consumer instructions with the free0 regression.
+fpr-borrow-roi:
+	$(MAKE) --no-print-directory all SAVE_CASE=fpr-fma-free0 CPPFLAGS=-DFPR_BORROW_ROI \
+	    OUT="$(if $(filter command line,$(origin OUT)),$(OUT),../build/riscv-dasics-fpr-borrow-roi.elf)"
 
 COMMON := ../../riscv-dasics-reg-protection/src
 LOAD_VARIANTS := load-squash first-rmw first-rmw-squash leave-squash
