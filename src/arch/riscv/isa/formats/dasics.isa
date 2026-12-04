@@ -165,20 +165,22 @@ def template DasicsProregCRequest {{
     }
 }};
 
+def template DasicsRegProtectionExecute {{
+    Fault
+    %(class_name)s::execute(ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        // O3 Rename applies the register request or records its fault.
+        return NoFault;
+    }
+}};
+
 def template DasicsProregMethods {{
     Fault
     %(class_name)s::regProtectionConflictFault() const
     {
         return std::make_shared<IllegalInstFault>(
             "%(conflict_reason)s", machInst);
-    }
-
-    Fault
-    %(class_name)s::execute(ExecContext *xc,
-        trace::InstRecord *traceData) const
-    {
-        // O3 carries any access fault from Rename to Commit.
-        return NoFault;
     }
 
     std::string
@@ -224,7 +226,8 @@ def format DasicsProreg(reg_class, mask_source, *opt_flags) {{
     decoder_output = constructor.subst(iop)
     decode_block = BasicDecode.subst(iop)
     exec_output = (DasicsTrustedRenameAccess.subst(iop) +
-                   request.subst(iop) + DasicsProregMethods.subst(iop))
+                   request.subst(iop) + DasicsRegProtectionExecute.subst(iop) +
+                   DasicsProregMethods.subst(iop))
 }};
 
 def template DasicsClrIDeclare {{
@@ -253,15 +256,7 @@ def template DasicsClrIDecode {{
     return new %(class_name)s(machInst);
 }};
 
-def template DasicsClrIMethods {{
-    Fault
-    %(class_name)s::execute(ExecContext *xc,
-        trace::InstRecord *traceData) const
-    {
-        // O3 Rename has applied the authorized clear or recorded its fault.
-        return NoFault;
-    }
-
+def template DasicsClrIDisassembly {{
     std::string
     %(class_name)s::generateDisassembly(
             Addr pc, const loader::SymbolTable *symtab) const
@@ -286,7 +281,8 @@ def format DasicsClrI(reg_class, *opt_flags) {{
     decode_block = DasicsClrIDecode.subst(iop)
     exec_output = (DasicsTrustedRenameAccess.subst(iop) +
                    DasicsImmediateRegRequest.subst(iop) +
-                   DasicsClrIMethods.subst(iop))
+                   DasicsRegProtectionExecute.subst(iop) +
+                   DasicsClrIDisassembly.subst(iop))
 }};
 
 def template DasicsLeaveDeclare {{

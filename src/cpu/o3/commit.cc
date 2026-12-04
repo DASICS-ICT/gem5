@@ -1331,10 +1331,9 @@ Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
 
 #if USE_DASICS
     for (const auto &mapping : head_inst->getRegMappingUpdates()) {
-        if (mapping.physReg) {
-            renameMap[tid]->setEntry(mapping.archReg, mapping.physReg);
-        } else {
-            renameMap[tid]->setContextSlot(mapping.archReg, mapping.slotAddr);
+        renameMap[tid]->setSavedMapping(mapping.archReg, mapping.physReg,
+                                        mapping.slotAddr);
+        if (!mapping.physReg) {
             DPRINTF(O3RegPressure,
                     "%s slot-commit tid=%u sn=%llu arch=%u addr=%#x\n",
                     UnifiedRenameMap::dasicsTraceBank(mapping.archReg), tid,

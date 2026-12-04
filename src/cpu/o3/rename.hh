@@ -559,17 +559,17 @@ class Rename
         return candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
     }
 
-    // One outstanding SAVE owns the binding until its borrower retires or
-    // is squashed, independently of the other register's protection.
-    struct SaveProbe
+    // One SAVE reserves a physical register for one borrower at a time.
+    // A squash can discard the borrower while the older SAVE survives.
+    struct PendingBorrow
     {
         RegId archReg;
         PhysRegIdPtr phys = nullptr;
         InstSeqNum generation = 0;
-        InstSeqNum save = 0;
-        InstSeqNum owner = 0;
-        bool retired = false;
-    } saveProbe;
+        InstSeqNum saveSeqNum = 0;
+        InstSeqNum borrowerSeqNum = 0; // Cleared if only SAVE survives.
+        bool saveRetired = false;
+    } pendingBorrow;
     const bool dasicsSaveProbe;
     const unsigned numBorrowCandidates;
 #endif

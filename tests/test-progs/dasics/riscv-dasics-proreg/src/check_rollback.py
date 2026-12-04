@@ -40,11 +40,14 @@ def check_trace(nm, elf, trace):
     pc_pattern = r"\((0x[0-9a-f]+)=>"
     with gzip.open(trace, "rt") as stream:
         for line in stream:
-            # FreeList emits consecutive enqueues inside a single Rename
-            # retirement or delayed squash batch. Both can run in one tick.
-            if returns is not None and "Enqueue integer P" in line:
-                returns.add(int(line.rsplit("P", 1)[1]))
-                continue
+            # Integer and FP enqueues can interleave within one Rename batch.
+            # Keep collecting integer returns until the first non-enqueue.
+            if returns is not None:
+                if "Enqueue integer P" in line:
+                    returns.add(int(line.rsplit("P", 1)[1]))
+                    continue
+                if "Enqueue float P" in line:
+                    continue
             returns = None
             if "[tid:0]" not in line:
                 continue
