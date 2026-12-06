@@ -1,0 +1,15 @@
+input,start,end,off_cycles,on_cycles,on_minus_off_cycles
+input.program 5,start,gate,9798904,9798904,0
+input.program 5,gate,callee,793,793,0
+input.program 5,callee,first_hot,80856,80856,0
+input.program 5,first_hot,last_hot,3302099,3302099,0
+input.program 5,last_hot,gate_return,80209427,80217535,8108
+input.program 5,gate_return,gate_ret,315,393,78
+input.program 5,gate_ret,checked_exit,25767,25139,-628
+dryer.jpg 2,start,gate,8738958,8738958,0
+dryer.jpg 2,gate,callee,889,889,0
+dryer.jpg 2,callee,first_hot,115461,115461,0
+dryer.jpg 2,first_hot,last_hot,5384412,5384412,0
+dryer.jpg 2,last_hot,gate_return,181822047,181658606,-163441
+dryer.jpg 2,gate_return,gate_ret,277,190,-87
+dryer.jpg 2,gate_ret,checked_exit,26979,27028,49

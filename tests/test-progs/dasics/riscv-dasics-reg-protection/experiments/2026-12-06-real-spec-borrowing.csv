@@ -1,0 +1,5 @@
+function,input,calls,sw,off,on,borrow_saved,borrow_saved_pct,protect_saved,protected_calls_with_retired_body_borrower,save_injected,save_retired,load_retired,body_borrowers,off_rename_reject_events,on_rename_reject_events,whole_off,whole_on,whole_saved,gate_to_exit_saved,detail
+mainSort,input.program 5,1,83440081,83593490,83601676,-8186,-0.00979262858866163,-161595,1,113,8,8,8,196922,205,93418162,93425720,-7558,-7558,bzip-main-sort/comparison.json
+mainSort,dryer.jpg 2,1,187195099,187323086,187159558,163528,0.08729730194600788,35541,1,32,9,9,9,545860,36,196089024,195925545,163479,163479,bzip-main-sort/dryer/comparison.json
+dct_luma_16x16,"foreman, first 256",256,18750.44921875,18698.4296875,18698.71484375,-0.28515625,-0.001525027795198377,51.734375,106,116,106,106,106,143,4,133073856,133073856,0,,h264-dct/summary.json
+find_distortion,"foreman, first frame",1,196514.0,196900.0,196396.0,504.0,0.2559674961909599,118.0,1,4,4,4,4,2472,64,187346414,187345278,1136,,h264-dist/summary.json

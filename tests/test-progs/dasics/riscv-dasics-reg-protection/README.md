@@ -8,6 +8,7 @@
 - [2026-11-26 至 12-01 · 整数物理寄存器压力：调用收益反转、单个旧映射的代价与真实 strtok 的余量](experiments/2026-11-28-integer-prf-pressure.md)
 - [2026-12-02 · 借出 s0、s1 的物理寄存器：双源恢复与第二个借号的收益](experiments/2026-12-02-register-borrowing.md)
 - [2026-12-06 · v5_full 上五个真实函数的全组保护开销与借号计数](experiments/2026-12-06-v5-full-protection.md)
+- [2026-12-06 · 完整 v5_full 上 bzip2 与 h264ref 真实函数的借号正负收益](experiments/2026-12-06-real-spec-borrowing.md)
 
 ## 测试范围
 
