@@ -635,9 +635,18 @@ class DynInst : public ExecContext, public RefCounted
     {
         return instFlags[DasicsLoad];
     }
-    void
-    setDasicsLoad()
+    Addr
+    dasicsLoadSlotAddr() const override
     {
+        assert(isDasicsLoad());
+        return effAddr;
+    }
+    void
+    setDasicsLoad(Addr slot_addr)
+    {
+        // Capture the VA at Rename for all retries. The LSQ sets EffAddrValid
+        // when translation permits the memory access.
+        effAddr = slot_addr;
         instFlags.set(DasicsLoad);
     }
 #endif

@@ -1201,12 +1201,12 @@ DynInstPtr
 CPU::makeDasicsLoad(const DynInstPtr &owner, const RegId &arch_reg,
                     Addr slot_addr, unsigned remaining_sources)
 {
-    const auto op = RiscvISA::dasicsLoadInst(arch_reg, slot_addr);
+    const auto &op = RiscvISA::dasicsLoadInst(arch_reg);
     const uint64_t bit = uint64_t{1}
                          << UnifiedRenameMap::dasicsMaskBit(arch_reg);
     assert(!(owner->dasicsLoadArchMask & bit));
     DynInstPtr load = makeDasicsPrefix(owner, op, remaining_sources);
-    load->setDasicsLoad();
+    load->setDasicsLoad(slot_addr);
     load->setCanIssue();
     owner->dasicsLoadArchMask |= bit;
     return load;

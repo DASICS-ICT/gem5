@@ -123,6 +123,13 @@ class ExecContext
         return nullptr;
     }
 
+    /** The saved virtual address carried by a Rename-generated LOAD. */
+    virtual Addr
+    dasicsLoadSlotAddr() const
+    {
+        panic("DASICS recovery LOAD requires an O3 execution context");
+    }
+
     /**
      * Submit a side-effect-free ISA access check for the full virtual byte
      * range before initiating memory access. By default, return the fault

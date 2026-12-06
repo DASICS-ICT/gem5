@@ -141,17 +141,14 @@ class DasicsLoad final : public DasicsContextAccess
 {
   private:
     RegId destRegs[1];
-    // The rename map identifies the slot, including across translation retry.
-    const Addr slotAddr;
 
   public:
-    DasicsLoad(const RegId &arch_reg, Addr slot_addr)
+    explicit DasicsLoad(const RegId &arch_reg)
         : DasicsContextAccess("dasics_load",
                               arch_reg.is(FloatRegClass) ? FloatMemReadOp
                                                          : MemReadOp,
                               arch_reg),
-          destRegs{arch_reg},
-          slotAddr(slot_addr)
+          destRegs{arch_reg}
     {
         setRegIdxArrays(
             nullptr, reinterpret_cast<RegIdArrayPtr>(&DasicsLoad::destRegs));
@@ -163,15 +160,18 @@ class DasicsLoad final : public DasicsContextAccess
     Fault
     initiateAcc(ExecContext *xc, trace::InstRecord *trace_data) const override
     {
+        const Addr slot_addr = xc->dasicsLoadSlotAddr();
         auto *isa = static_cast<ISA *>(xc->tcBase()->getIsaPtr());
-        const Fault fault = xc->deferMemAccessFault(dasicsMemAccessCheck(
-            xc, slotAddr, sizeof(uint64_t), false, isa->getDasicsVAddrBits()));
+        const Fault fault = xc->deferMemAccessFault(
+            dasicsMemAccessCheck(xc, slot_addr, sizeof(uint64_t), false,
+                                 isa->getDasicsVAddrBits()));
         if (fault != NoFault) {
             return fault;
         }
 
         uint64_t data;
-        return initiateMemRead(xc, trace_data, slotAddr, data, memAccessFlags);
+        return initiateMemRead(xc, trace_data, slot_addr, data,
+                               memAccessFlags);
     }
 
     Fault
@@ -185,31 +185,38 @@ class DasicsLoad final : public DasicsContextAccess
     }
 };
 
+template <class Op>
+const StaticInstPtr &
+contextAccessInst(const RegId &arch_reg)
+{
+    static constexpr unsigned num_gprs = int_reg::NumArchRegs;
+    static const auto ops = [] {
+        std::array<StaticInstPtr, num_gprs + float_reg::NumRegs> table;
+        for (RegIndex i = 1; i < num_gprs; ++i) {
+            table[i] = new Op(intRegClass[i]);
+        }
+        for (RegIndex i = 0; i < float_reg::NumRegs; ++i) {
+            table[num_gprs + i] = new Op(floatRegClass[i]);
+        }
+        return table;
+    }();
+    const auto reg = dasicsSaveReg(arch_reg);
+    const unsigned base = reg.is(FloatRegClass) ? num_gprs : 0;
+    return ops[base + reg.index()];
+}
+
 } // anonymous namespace
 
 const StaticInstPtr &
 dasicsSaveInst(const RegId &arch_reg)
 {
-    static constexpr unsigned num_gprs = int_reg::NumArchRegs;
-    static const auto saves = [] {
-        std::array<StaticInstPtr, num_gprs + float_reg::NumRegs> ops;
-        for (RegIndex i = 1; i < num_gprs; ++i) {
-            ops[i] = new DasicsSave(intRegClass[i]);
-        }
-        for (RegIndex i = 0; i < float_reg::NumRegs; ++i) {
-            ops[num_gprs + i] = new DasicsSave(floatRegClass[i]);
-        }
-        return ops;
-    }();
-    const auto reg = dasicsSaveReg(arch_reg);
-    const unsigned base = reg.is(FloatRegClass) ? num_gprs : 0;
-    return saves[base + reg.index()];
+    return contextAccessInst<DasicsSave>(arch_reg);
 }
 
-StaticInstPtr
-dasicsLoadInst(const RegId &arch_reg, Addr slot_addr)
+const StaticInstPtr &
+dasicsLoadInst(const RegId &arch_reg)
 {
-    return new DasicsLoad(dasicsSaveReg(arch_reg), slot_addr);
+    return contextAccessInst<DasicsLoad>(arch_reg);
 }
 #endif
 
