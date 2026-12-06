@@ -1,0 +1,4 @@
+workload,count,changed_savings,changed_sw,changed_hw,changed_on_off,min_change,max_change,total_change,old_sw_program_cycles,old_hw_program_cycles,new_sw_program_cycles,new_off_program_cycles,new_on_program_cycles
+calculix,93148,0,0,0,0,0,0,0,136565593,132161617,136565593,132161617,132161617
+soplex,9596,0,0,0,0,0,0,0,37754875,37249013,37754875,37249013,37249013
+bwaves,139392,0,0,0,0,0,0,0,263687769,257283525,263687769,257283525,257283525

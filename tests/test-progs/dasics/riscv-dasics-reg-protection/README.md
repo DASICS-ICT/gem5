@@ -7,6 +7,7 @@
 - [2026-11-23 · 仅 G 与 G+F 调用门的配对测量：浮点保护的额外收益](experiments/2026-11-23-proreg-gf-roi.md)
 - [2026-11-26 至 12-01 · 整数物理寄存器压力：调用收益反转、单个旧映射的代价与真实 strtok 的余量](experiments/2026-11-28-integer-prf-pressure.md)
 - [2026-12-02 · 借出 s0、s1 的物理寄存器：双源恢复与第二个借号的收益](experiments/2026-12-02-register-borrowing.md)
+- [2026-12-06 · v5_full 上五个真实函数的全组保护开销与借号计数](experiments/2026-12-06-v5-full-protection.md)
 
 ## 测试范围
 
