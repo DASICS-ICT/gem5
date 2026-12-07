@@ -9,6 +9,8 @@
 - [2026-12-02 · 借出 s0、s1 的物理寄存器：双源恢复与第二个借号的收益](experiments/2026-12-02-register-borrowing.md)
 - [2026-12-06 · v5_full 上五个真实函数的全组保护开销与借号计数](experiments/2026-12-06-v5-full-protection.md)
 - [2026-12-06 · 完整 v5_full 上 bzip2 与 h264ref 真实函数的借号正负收益](experiments/2026-12-06-real-spec-borrowing.md)
+- [2026-12-06 · mainSort 借用者的三阶段时序与大桶分段](experiments/2026-12-06-mainsort-timing.md)
+- [2026-12-07 · mainSort 及四个真实函数的 0–8 拍等待扫描与软件门实测](experiments/2026-12-07-borrow-delay-sweep.md)
 
 ## 测试范围
 

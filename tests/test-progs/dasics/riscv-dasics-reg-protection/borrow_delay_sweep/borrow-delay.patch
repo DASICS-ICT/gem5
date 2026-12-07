@@ -1,0 +1,167 @@
+--- a/src/cpu/o3/BaseO3CPU.py
++++ b/src/cpu/o3/BaseO3CPU.py
+@@ -110,6 +110,9 @@
+         dasicsSaveProbe = Param.Bool(
+             False,
+             "Enable DASICS scalar register borrowing and on-demand restore",
++        )
++        dasicsBorrowWaitCycles = Param.Cycles(
++            0, "Maximum delay from the first eligible DASICS register loan"
+         )
+         dasicsNumBorrowCandidates = Param.Unsigned(
+             2,
+--- a/src/cpu/o3/rename.hh
++++ b/src/cpu/o3/rename.hh
+@@ -572,6 +572,11 @@
+     } pendingBorrow;
+     const bool dasicsSaveProbe;
+     const unsigned numBorrowCandidates;
++    const Cycles borrowWaitCycles;
++    // Borrowing is single-thread only. The current head owns no physical
++    // register or queue entry until an ordinary allocation or a SAVE.
++    InstSeqNum waitingBorrowOwner = 0;
++    Cycles firstBorrowCycle;
+ #endif
+
+     /** Pointer to CPU. */
+--- a/src/cpu/o3/rename.cc
++++ b/src/cpu/o3/rename.cc
+@@ -42,6 +42,9 @@
+ #include "cpu/o3/rename.hh"
+
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++
+ #include <list>
+
+ #include "base/bitfield.hh"
+@@ -61,6 +64,33 @@
+ namespace o3
+ {
+
++#if USE_DASICS
++namespace
++{
++void
++logBorrowWait(const char *action, InstSeqNum owner, Addr pc, Tick tick,
++              Cycles now, Cycles first, int free)
++{
++    static FILE *stream = []() -> FILE * {
++        const char *path = std::getenv("DASICS_BORROW_WAIT_LOG");
++        if (!path || !*path) {
++            return nullptr;
++        }
++        FILE *f = std::fopen(path, "w");
++        panic_if(!f, "Cannot open DASICS borrow wait log %s", path);
++        std::fputs("event,owner_sn,pc,tick,cycle,first_cycle,elapsed,free\n", f);
++        return f;
++    }();
++    if (stream && action) {
++        std::fprintf(stream, "%s,%llu,%#llx,%llu,%llu,%llu,%llu,%d\n",
++                     action, (unsigned long long)owner, (unsigned long long)pc,
++                     (unsigned long long)tick, (unsigned long long)now,
++                     (unsigned long long)first, (unsigned long long)(now - first), free);
++    }
++}
++} // anonymous namespace
++#endif
++
+ // clang-format off
+ std::string Rename::RenameStats::statusStrings[ThreadStatusMax] = {
+     "Running",
+@@ -88,6 +118,7 @@
+ #if USE_DASICS
+       dasicsSaveProbe(params.dasicsSaveProbe),
+       numBorrowCandidates(params.dasicsNumBorrowCandidates),
++      borrowWaitCycles(params.dasicsBorrowWaitCycles),
+ #endif
+       cpu(_cpu),
+       iewToRenameDelay(params.iewToRenameDelay),
+@@ -98,6 +129,7 @@
+       stats(_cpu)
+ {
+ #if USE_DASICS
++    logBorrowWait(nullptr, 0, 0, 0, Cycles(0), Cycles(0), -1);
+     fatal_if(dasicsSaveProbe && numThreads != 1,
+              "The DASICS SAVE probe requires a single hardware thread");
+     fatal_if(numBorrowCandidates > UnifiedRenameMap::NumDasicsIntSaveRegs,
+@@ -263,6 +295,11 @@
+ void
+ Rename::clearStates(ThreadID tid)
+ {
++#if USE_DASICS
++    if (dasicsSaveProbe) {
++        waitingBorrowOwner = 0;
++    }
++#endif
+     renameStatus[tid] = Idle;
+
+     freeEntries[tid].iqEntries = iew_ptr->instQueue.numFreeEntries(tid);
+@@ -300,6 +337,9 @@
+ void
+ Rename::resetStage()
+ {
++#if USE_DASICS
++    waitingBorrowOwner = 0;
++#endif
+     _status = Inactive;
+
+     resumeSerialize = false;
+@@ -451,6 +491,11 @@
+
+     doSquash(squash_seq_num, tid);
+ #if USE_DASICS
++    if (waitingBorrowOwner > squash_seq_num) {
++        logBorrowWait("squash", waitingBorrowOwner, 0, curTick(),
++                      cpu->curCycle(), firstBorrowCycle, -1);
++        waitingBorrowOwner = 0;
++    }
+     if (pendingBorrow.saveSeqNum > squash_seq_num) {
+         assert(!pendingBorrow.saveRetired);
+         DPRINTF(O3RegPressure,
+@@ -826,6 +871,27 @@
+                     incrFullStat(SQ);
+                     break;
+                 }
++                const Cycles now = cpu->curCycle();
++                if (borrowWaitCycles > Cycles(0)) {
++                    if (!waitingBorrowOwner) {
++                        waitingBorrowOwner = inst->seqNum;
++                        firstBorrowCycle = now;
++                        logBorrowWait("start", inst->seqNum,
++                                      inst->pcState().instAddr(), curTick(),
++                                      now, firstBorrowCycle, 0);
++                    }
++                    assert(waitingBorrowOwner == inst->seqNum);
++                    if (now - firstBorrowCycle < borrowWaitCycles) {
++                        // The owner is already back at the head. Account for
++                        // elapsed CPU cycles even across unrelated stalls.
++                        cpu->activityThisCycle();
++                        break;
++                    }
++                }
++                logBorrowWait("save", inst->seqNum, inst->pcState().instAddr(),
++                              curTick(), now,
++                              waitingBorrowOwner ? firstBorrowCycle : now, 0);
++                waitingBorrowOwner = 0;
+                 const auto &candidate = saveCandidate(*source);
+                 const auto save =
+                     cpu->makeDasicsSave(inst, *source, candidate.phys);
+@@ -909,6 +975,16 @@
+         }
+
+ #if USE_DASICS
++        if (waitingBorrowOwner == inst->seqNum) {
++            assert(!reserved && inst->numDestRegs() == 1);
++            const auto bank = inst->destRegIdx(0)
++                                  .flatten(*inst->tcBase()->getIsaPtr())
++                                  .classValue();
++            logBorrowWait("ordinary", inst->seqNum, inst->pcState().instAddr(),
++                          curTick(), cpu->curCycle(), firstBorrowCycle,
++                          renameMap[tid]->numFreeEntries(bank));
++            waitingBorrowOwner = 0;
++        }
+         handleDasicsRename(inst, tid);
+         inst->isDasicsSaveBorrower = reserved;
+         // IQ consumes its own retirement feedback, even if it arrived before
