@@ -1,0 +1,186 @@
+--- a/src/cpu/o3/BaseO3CPU.py
++++ b/src/cpu/o3/BaseO3CPU.py
+@@ -110,6 +110,9 @@
+         dasicsSaveProbe = Param.Bool(
+             False,
+             "Enable DASICS scalar register borrowing and on-demand restore",
++        )
++        dasicsAdaptiveIntBorrow = Param.Bool(
++            False, "Select an integer loan delay with one two-bit counter"
+         )
+         dasicsBorrowWaitCycles = Param.Cycles(
+             0, "Maximum delay from the first eligible DASICS register loan"
+--- a/src/cpu/o3/rename.hh
++++ b/src/cpu/o3/rename.hh
+@@ -577,6 +577,19 @@
+     // register or queue entry until an ordinary allocation or a SAVE.
+     InstSeqNum waitingBorrowOwner = 0;
+     Cycles firstBorrowCycle;
++    const bool adaptiveIntBorrow;
++    unsigned intBorrowScore = 2;
++    unsigned decisionScore = 2;
++    // PC is retained only to identify the matching measurement trace rows.
++    struct BorrowObservation
++    {
++        InstSeqNum owner = 0;
++        Addr pc = 0;
++        Cycles cycle{};
++        unsigned score = 0;
++        bool squashed = false;
++    } observation;
++    void sampleBorrowOpportunity(ThreadID tid);
+ #endif
+
+     /** Pointer to CPU. */
+--- a/src/cpu/o3/rename.cc
++++ b/src/cpu/o3/rename.cc
+@@ -88,6 +88,28 @@
+                      (unsigned long long)first, (unsigned long long)(now - first), free);
+     }
+ }
++void
++logAdaptiveBorrow(const char *event, InstSeqNum owner, Addr pc, Cycles now,
++                  Cycles decision_cycle, unsigned score, unsigned before,
++                  unsigned after, unsigned free, bool squashed)
++{
++    static FILE *stream = []() -> FILE * {
++        const char *path = std::getenv("DASICS_ADAPTIVE_LOG");
++        if (!path || !*path) return nullptr;
++        FILE *f = std::fopen(path, "w");
++        panic_if(!f, "Cannot open DASICS adaptive feedback log %s", path);
++        std::fputs("event,owner_sn,pc,tick,cycle,decision_cycle,choice,"
++                   "decision_score,before,after,free,squashed\n", f);
++        return f;
++    }();
++    if (stream && event) {
++        std::fprintf(stream, "%s,%llu,%#llx,%llu,%llu,%llu,%u,%u,%u,%u,%u,%d\n",
++                     event, (unsigned long long)owner, (unsigned long long)pc,
++                     (unsigned long long)curTick(), (unsigned long long)now,
++                     (unsigned long long)decision_cycle, unsigned(score >= 2),
++                     score, before, after, free, int(squashed));
++    }
++}
+ } // anonymous namespace
+ #endif
+
+@@ -119,6 +141,7 @@
+       dasicsSaveProbe(params.dasicsSaveProbe),
+       numBorrowCandidates(params.dasicsNumBorrowCandidates),
+       borrowWaitCycles(params.dasicsBorrowWaitCycles),
++      adaptiveIntBorrow(params.dasicsAdaptiveIntBorrow),
+ #endif
+       cpu(_cpu),
+       iewToRenameDelay(params.iewToRenameDelay),
+@@ -130,6 +153,9 @@
+ {
+ #if USE_DASICS
+     logBorrowWait(nullptr, 0, 0, 0, Cycles(0), Cycles(0), -1);
++    logAdaptiveBorrow(nullptr, 0, 0, Cycles(0), Cycles(0), 0, 0, 0, 0, false);
++    fatal_if(adaptiveIntBorrow && (!dasicsSaveProbe || borrowWaitCycles != Cycles(0)),
++             "Adaptive integer borrowing requires enabled borrowing and zero fixed wait");
+     fatal_if(dasicsSaveProbe && numThreads != 1,
+              "The DASICS SAVE probe requires a single hardware thread");
+     fatal_if(numBorrowCandidates > UnifiedRenameMap::NumDasicsIntSaveRegs,
+@@ -298,6 +324,8 @@
+ #if USE_DASICS
+     if (dasicsSaveProbe) {
+         waitingBorrowOwner = 0;
++        observation = {};
++        intBorrowScore = decisionScore = 2;
+     }
+ #endif
+     renameStatus[tid] = Idle;
+@@ -339,6 +367,8 @@
+ {
+ #if USE_DASICS
+     waitingBorrowOwner = 0;
++    observation = {};
++    intBorrowScore = decisionScore = 2;
+ #endif
+     _status = Inactive;
+
+@@ -491,6 +521,9 @@
+
+     doSquash(squash_seq_num, tid);
+ #if USE_DASICS
++    if (observation.owner > squash_seq_num) {
++        observation.squashed = true;
++    }
+     if (waitingBorrowOwner > squash_seq_num) {
+         logBorrowWait("squash", waitingBorrowOwner, 0, curTick(),
+                       cpu->curCycle(), firstBorrowCycle, -1);
+@@ -518,6 +551,28 @@
+ #endif
+ }
+
++#if USE_DASICS
++void
++Rename::sampleBorrowOpportunity(ThreadID tid)
++{
++    // Concurrent decisions see the state at the start of this clock edge.
++    decisionScore = intBorrowScore;
++    if (!observation.owner) return;
++    const Cycles now = cpu->curCycle();
++    assert(now == observation.cycle + Cycles(1));
++    const unsigned free = renameMap[tid]->numFreeEntries(IntRegClass);
++    if (!observation.squashed) {
++        if (free && intBorrowScore < 3) ++intBorrowScore;
++        if (!free && intBorrowScore > 0) --intBorrowScore;
++    }
++    logAdaptiveBorrow(observation.squashed ? "skip" : "train",
++                      observation.owner, observation.pc, now, observation.cycle,
++                      observation.score, decisionScore, intBorrowScore,
++                      free, observation.squashed);
++    observation = {};
++}
++#endif
++
+ void
+ Rename::tick()
+ {
+@@ -543,6 +598,9 @@
+         }
+ #endif
+         status_change = checkSignalsAndUpdate(tid) || status_change;
++#if USE_DASICS
++        if (adaptiveIntBorrow) sampleBorrowOpportunity(tid);
++#endif
+
+         rename(status_change, tid);
+     }
+@@ -872,7 +930,25 @@
+                     break;
+                 }
+                 const Cycles now = cpu->curCycle();
+-                if (borrowWaitCycles > Cycles(0)) {
++                Cycles threshold = borrowWaitCycles;
++                if (adaptiveIntBorrow && source->is(IntRegClass)) {
++                    if (waitingBorrowOwner) {
++                        // An adaptive owner remains here only after choosing one.
++                        assert(waitingBorrowOwner == inst->seqNum);
++                        threshold = Cycles(1);
++                    } else {
++                        assert(!observation.owner);
++                        observation = {inst->seqNum, inst->pcState().instAddr(),
++                                       now, decisionScore, false};
++                        threshold = Cycles(decisionScore >= 2);
++                        logAdaptiveBorrow("decision", inst->seqNum, observation.pc,
++                                          now, now, decisionScore, intBorrowScore,
++                                          intBorrowScore, 0, false);
++                        // Immediate borrowers also supply a next-clock label.
++                        cpu->activityThisCycle();
++                    }
++                }
++                if (threshold > Cycles(0)) {
+                     if (!waitingBorrowOwner) {
+                         waitingBorrowOwner = inst->seqNum;
+                         firstBorrowCycle = now;
+@@ -881,7 +957,7 @@
+                                       now, firstBorrowCycle, 0);
+                     }
+                     assert(waitingBorrowOwner == inst->seqNum);
+-                    if (now - firstBorrowCycle < borrowWaitCycles) {
++                    if (now - firstBorrowCycle < threshold) {
+                         // The owner is already back at the head. Account for
+                         // elapsed CPU cycles even across unrelated stalls.
+                         cpu->activityThisCycle();

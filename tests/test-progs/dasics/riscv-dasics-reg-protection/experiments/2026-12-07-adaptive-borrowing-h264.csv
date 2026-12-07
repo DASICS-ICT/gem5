@@ -1,0 +1,7 @@
+workload,policy,calls,gate_sum_cycles,gate_mean_cycles,gate_to_exit_cycles,whole_cycles,saved_vs_fixed0,saved_vs_fixed1,extra_vs_better_fixed_cycles,extra_vs_better_fixed_pct,gate_mean_saved_vs_fixed0,gate_mean_saved_vs_fixed1,historical_sw_exit_saved,historical_off_exit_saved,save_injected,save_retired,load_injected,load_retired,body_borrowers,affected_calls,opportunities,choose_immediate,choose_wait,wait_to_ordinary,ordinary_after_one,ordinary_after_more,wait_to_save,wait_squashed,trained,skipped,correct_next_free
+dct,0,256,4786871,18698.71484375,130019256,133073856,0,0,0,0.0,0.0,-0.28515625,-38518,0,116,106,147,106,106,106,116,116,0,0,0,0,0,0,0,0,0
+dct,1,256,4786798,18698.4296875,130019256,133073856,0,0,0,0.0,0.28515625,0.0,-38518,0,0,0,0,0,0,0,139,0,139,139,54,85,0,0,0,0,0
+dct,adaptive,256,4786798,18698.4296875,130019256,133073856,0,0,0,0.0,0.28515625,0.0,-38518,0,0,0,0,0,0,0,139,0,139,139,54,85,0,0,139,0,139
+dist,0,1,196396,196396.0,218786,187345278,0,712,0,0.0,0.0,154.0,726,1136,4,4,7,4,4,1,4,4,0,0,0,0,0,0,0,0,0
+dist,1,1,196550,196550.0,219498,187345990,-712,0,712,0.32543215745065956,-154.0,0.0,14,424,2,2,3,2,2,1,306,0,306,304,294,10,2,0,0,0,0
+dist,adaptive,1,196518,196518.0,219498,187345990,-712,0,712,0.32543215745065956,-122.0,32.0,14,424,2,2,3,2,2,1,299,1,298,297,289,8,1,0,299,0,297

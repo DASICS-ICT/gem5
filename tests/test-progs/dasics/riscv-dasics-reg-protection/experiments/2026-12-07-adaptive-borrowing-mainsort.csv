@@ -1,0 +1,7 @@
+input,policy,gate_cycles,post_return_cycles,gate_to_exit_cycles,whole_program_cycles,saved_vs_0,saved_vs_1,saved_vs_off,saved_vs_off_pct,save_injected,save_retired,load_injected,load_retired,body_borrowers,opportunities,choose_immediate,choose_wait,wait_to_ordinary,ordinary_after_one,ordinary_after_more,wait_to_save,wait_squashed,wait_identity_checked,trained,skipped,correct_next_free
+input.program 5,0,83601676,25139,83626815,93425720,0,-85076,-7558,-0.009038587845859477,113,8,19,8,8,113,113,0,0,0,0,0,0,True,0,0,0
+input.program 5,1,83515730,26009,83541739,93340644,85076,0,77518,0.0927035264137781,89,5,8,5,5,2170,0,2170,1952,1949,3,89,129,True,0,0,0
+input.program 5,adaptive,83515730,26009,83541739,93340644,85076,0,77518,0.0927035264137781,77,5,8,5,5,2142,74,2068,1937,1935,2,3,128,True,2013,129,2003
+dryer.jpg 2,0,187159558,27028,187186586,195925545,0,108763,163479,0.08725857661164943,32,9,18,9,9,32,32,0,0,0,0,0,0,True,0,0,0
+dryer.jpg 2,1,187267977,27372,187295349,196034308,-108763,0,54716,0.029205220718765162,22,5,8,5,5,6090,0,6090,6058,6055,3,22,10,True,0,0,0
+dryer.jpg 2,adaptive,187166988,27920,187194908,195933867,-8322,100441,155157,0.08281662458990874,28,5,8,5,5,5276,16,5260,5244,5244,0,12,4,True,5270,6,5254
