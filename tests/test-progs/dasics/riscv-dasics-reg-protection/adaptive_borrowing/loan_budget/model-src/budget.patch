@@ -1,0 +1,160 @@
+--- a/src/cpu/o3/BaseO3CPU.py
++++ b/src/cpu/o3/BaseO3CPU.py
+@@ -110,6 +110,9 @@
+         dasicsSaveProbe = Param.Bool(
+             False,
+             "Enable DASICS scalar register borrowing and on-demand restore",
++        )
++        dasicsIntLoanBudget = Param.Int(
++            -1, "Integer mappings saved per protected invocation (-1 unlimited)"
+         )
+         dasicsNumBorrowCandidates = Param.Unsigned(
+             2,
+--- a/src/cpu/o3/rename.hh
++++ b/src/cpu/o3/rename.hh
+@@ -53,6 +53,9 @@
+ #include "base/sat_counter.hh"
+ #include "base/statistics.hh"
+ #include "config/use_dasics.hh"
++#if USE_DASICS
++#include "cpu/o3/int_loan_budget.hh"
++#endif
+ #include "cpu/o3/comm.hh"
+ #include "cpu/o3/commit.hh"
+ #include "cpu/o3/dyn_inst_ptr.hh"
+@@ -615,7 +618,12 @@
+         InstSeqNum saveSeqNum = 0;
+         InstSeqNum borrowerSeqNum = 0; // Cleared if only SAVE survives.
+         bool saveRetired = false;
++        // Keep the trace identity if squash detaches the original owner.
++        InstSeqNum originalOwner = 0;
++        Addr ownerPC = 0;
+     } pendingBorrow;
++    IntLoanBudget intLoanBudgets[MaxThreads];
++    const int maxIntLoans;
+     const bool dasicsSaveProbe;
+     const unsigned numBorrowCandidates;
+ #endif
+--- a/src/cpu/o3/rename.cc
++++ b/src/cpu/o3/rename.cc
+@@ -41,6 +41,10 @@
+
+ #include "cpu/o3/rename.hh"
+
++#if USE_DASICS
++#include "cpu/o3/budget_log.hh"
++#endif
++
+ #include <algorithm>
+ #include <list>
+
+@@ -86,6 +90,7 @@
+ Rename::Rename(CPU *_cpu, const BaseO3CPUParams &params)
+     :
+ #if USE_DASICS
++      maxIntLoans(params.dasicsIntLoanBudget),
+       dasicsSaveProbe(params.dasicsSaveProbe),
+       numBorrowCandidates(params.dasicsNumBorrowCandidates),
+ #endif
+@@ -98,6 +103,10 @@
+       stats(_cpu)
+ {
+ #if USE_DASICS
++    loanBudgetLog();
++    fatal_if(maxIntLoans < -1 ||
++             maxIntLoans > int(UnifiedRenameMap::NumDasicsIntSaveRegs),
++             "Invalid integer register loan budget %d", maxIntLoans);
+     fatal_if(dasicsSaveProbe && numThreads != 1,
+              "The DASICS SAVE probe requires a single hardware thread");
+     fatal_if(numBorrowCandidates > UnifiedRenameMap::NumDasicsIntSaveRegs,
+@@ -265,6 +274,7 @@
+ {
+ #if USE_DASICS
+     regLoanPolicies[tid] = {};
++    intLoanBudgets[tid] = {};
+ #endif
+     renameStatus[tid] = Idle;
+
+@@ -311,6 +321,7 @@
+     for (ThreadID tid = 0; tid < numThreads; tid++) {
+ #if USE_DASICS
+         regLoanPolicies[tid] = {};
++        intLoanBudgets[tid] = {};
+ #endif
+         renameStatus[tid] = Idle;
+
+@@ -495,6 +506,13 @@
+                 pendingBorrow.saveSeqNum, pendingBorrow.borrowerSeqNum,
+                 pendingBorrow.phys->index(), pendingBorrow.generation,
+                 squash_seq_num);
++        if (pendingBorrow.archReg.is(IntRegClass)) {
++            recordLoanBudget("cancel", tid, pendingBorrow.generation,
++                             pendingBorrow.saveSeqNum, pendingBorrow.originalOwner,
++                             pendingBorrow.ownerPC, pendingBorrow.archReg.index(),
++                             pendingBorrow.phys->index(),
++                             intLoanBudgets[tid].charged, maxIntLoans);
++        }
+         pendingBorrow = {};
+     } else if (pendingBorrow.borrowerSeqNum > squash_seq_num) {
+         // The surviving SAVE still owns its source until retirement. Once
+@@ -903,6 +921,20 @@
+                         saveCandidate(*source).generation,
+                         renameMap[tid]->numFreeEntries(source->classValue()),
+                         calcFreeSQEntries(tid));
++            } else if (source && source->is(IntRegClass) &&
++                       !intLoanBudgets[tid].allows(saveCandidate(*source).generation,
++                                                  maxIntLoans)) {
++                // A real candidate exists. Keep it resident and retry by the
++                // ordinary free-list path when this invocation has spent K.
++                auto &budget = intLoanBudgets[tid];
++                if (!budget.reportedBlocked && calcFreeSQEntries(tid) > 0) {
++                    const auto &candidate = saveCandidate(*source);
++                    recordLoanBudget("blocked", tid, candidate.generation, 0,
++                                     inst->seqNum, inst->pcState().instAddr(),
++                                     source->index(), candidate.phys->index(),
++                                     budget.charged, maxIntLoans);
++                    budget.reportedBlocked = true;
++                }
+             } else if (source) {
+                 insts_to_rename.push_front(inst);
+                 if (calcFreeSQEntries(tid) <= 0) {
+@@ -922,7 +954,14 @@
+                 save->markSrcRegReady(0);
+                 pendingBorrow = {
+                     *source,      candidate.phys, candidate.generation,
+-                    save->seqNum, inst->seqNum,   false};
++                    save->seqNum, inst->seqNum, false, inst->seqNum,
++                    inst->pcState().instAddr()};
++                if (source->is(IntRegClass)) {
++                    recordLoanBudget("reserve", tid, candidate.generation,
++                                     save->seqNum, inst->seqNum, pendingBorrow.ownerPC,
++                                     source->index(), candidate.phys->index(),
++                                     intLoanBudgets[tid].charged, maxIntLoans);
++                }
+                 DPRINTF(O3RegPressure,
+                         "%s save-inject tid=%u sn=%llu owner=%llu pc=0x%x "
+                         "phys=%u gen=%llu need=%u free=%u\n",
+@@ -1401,6 +1440,8 @@
+         if (entry.renameKind == RenameKind::Proreg) {
+             assert(entry.newPhysReg == prev_reg);
+             if (candidate_reg) {
++                if (entry.archReg.is(IntRegClass))
++                    intLoanBudgets[tid].enter(entry.instSeqNum);
+                 // A new round can protect an unconsumed memory-backed value.
+                 auto &candidate = saveCandidate(entry.archReg);
+                 assert(!candidate.generation);
+@@ -1583,6 +1624,14 @@
+     auto &candidate = saveCandidate(reg);
+     assert(candidate.held && candidate.phys == pendingBorrow.phys &&
+            candidate.generation == pendingBorrow.generation);
++    if (reg.is(IntRegClass)) {
++        auto &budget = intLoanBudgets[tid];
++        budget.charge(pendingBorrow.generation, maxIntLoans);
++        recordLoanBudget("charge", tid, pendingBorrow.generation, save_sn,
++                         pendingBorrow.originalOwner, pendingBorrow.ownerPC,
++                         reg.index(), pendingBorrow.phys->index(), budget.charged,
++                         maxIntLoans, slot_addr);
++    }
+     restoreState[tid].moveToContextSlot(reg, pendingBorrow.phys, slot_addr);
+     pendingBorrow.phys->setReclaimBlocked(false);
+     candidate.phys = nullptr;
