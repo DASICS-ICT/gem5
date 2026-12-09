@@ -1,0 +1,42 @@
+{
+    "status": "PASS",
+    "hardware_commit": "e123343f451b292c2c5e781ee085c234f5e43150",
+    "platform": {
+        "profile": "v5_full",
+        "ROB": 96,
+        "int_prf": 128,
+        "fp_prf": 160,
+        "frequency_GHz": 2
+    },
+    "calls": {
+        "setup": 7,
+        "chroma": 256
+    },
+    "setup_G_borrowers_in_call_order": [
+        10,
+        11,
+        12,
+        10,
+        12,
+        11,
+        12
+    ],
+    "chroma_retired_borrowers": 0,
+    "policy_sets_retired": 263,
+    "leaves_retired": 263,
+    "result_int32_counts": {
+        "setup": 312543,
+        "chroma": 4096
+    },
+    "guest_exit_gem5": 0,
+    "guest_exit_qemu": 0,
+    "verification_exit": 0,
+    "timing_comparison": false,
+    "prefix_events": {
+        "save_injected": 85,
+        "save_retired": 78,
+        "unmatched_retired_saves": 0,
+        "load_injected": 68,
+        "load_retired": 68
+    }
+}

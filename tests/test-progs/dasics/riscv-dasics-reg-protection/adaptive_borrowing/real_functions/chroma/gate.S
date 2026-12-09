@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "context.h"
 #include "full_policy.inc"
+#ifdef DASICS_JOINT_CHECKS
+#include "joint_gate.inc"
+#endif
 .globl __dasics_context_size
 .equ __dasics_context_size, CTX_SIZE
 .option norelax
@@ -10,6 +13,9 @@
 .globl h264_gate, gate_call, gate_return, gate_ret
 .type h264_gate,@function
 h264_gate:
+#ifdef DASICS_JOINT_CHECKS
+    joint_configure
+#endif
     csrr t0,0x8b4
     sd ra,CTX_RA(t0)
     sd sp,CTX_SP(t0)
@@ -49,12 +55,19 @@ h264_gate:
     fmv.d.x \r,zero
     .endr
     mv ra,t0
+#ifdef DASICS_HELDOUT
+    full_enter JOINT_CFG, JOINT_POLICY
+#else
     full_enter
+#endif
     lla ra,b_chroma
 gate_call:
     .insn i 0x0b,1,ra,ra,0
 gate_return:
     csrw 0x880,zero
+#ifdef DASICS_JOINT_CHECKS
+    csrwi 0x8c8,0
+#endif
     csrr ra,0x8b4
     full_leave
     ld t0,CTX_FCSR(ra)

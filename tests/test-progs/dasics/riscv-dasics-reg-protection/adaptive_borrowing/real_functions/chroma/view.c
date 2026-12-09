@@ -7,6 +7,11 @@
 #include "global.h"
 #include "mbuffer.h"
 
+#ifdef DASICS_JOINT_CHECKS
+#include "checks.h"
+
+#endif
+
 #define VIEW __attribute__((section(".chroma.view"), aligned(8)))
 #define RESULT __attribute__((section(".chroma.result"), aligned(8)))
 #define N 256
@@ -23,8 +28,10 @@ VIEW static short **rptr[4][4][2][REF_LIMIT], *mptr[4][4][TYPE_LIMIT];
 VIEW static short pairs[4][4][2];
 RESULT int prediction[16];
 uintptr_t h_ranges[4];
+#if !defined(DASICS_JOINT_CHECKS) && !defined(DASICS_HELDOUT)
 static unsigned calls;
 static int predictions[N][16];
+#endif
 extern void official_chroma(int *, int, int, short ******, int, short, int,
                             int);
 extern void b_chroma(int *, int, int, short ******, int, short, int, int);
@@ -99,6 +106,35 @@ chroma_wrapper(int *dest, int bx, int by, short ******mv, int list, short ref,
     h264_gate(prediction, bx, by, xptr, list, ref, mode, uv);
     memcpy(dest, prediction, sizeof(prediction));
 #endif
+#ifdef DASICS_JOINT_CHECKS
+    /* Record the native caller's inputs without comparing virtual addresses.
+     */
+    /* Odd block coordinates can span three MV cells along an axis. */
+    int meta[8 + 2 * 3 * 3] = {
+        img->current_mb_nr, bx, by, list, ref, mode, uv};
+    if (mv == img->all_mv) {
+        meta[7] = 0;
+#if BI_PREDICTION
+    } else if (mv == img->bipred_mv1) {
+        meta[7] = 1;
+    } else if (mv == img->bipred_mv2) {
+        meta[7] = 2;
+#endif
+    } else {
+        abort();
+    }
+    int next = 8;
+    for (int x = bx / 2; x <= (bx + 3) / 2; x++) {
+        for (int y = by / 2; y <= (by + 3) / 2; y++) {
+            const short *pair = mv[x][y][list][ref][mode];
+            meta[next++] = pair[0];
+            meta[next++] = pair[1];
+        }
+    }
+    joint_begin(JointChroma, img->number, meta, next, 16);
+    joint_words(dest, 16);
+    joint_complete(JointChroma);
+#elif !defined(DASICS_HELDOUT)
     memcpy(predictions[calls++], dest, sizeof(prediction));
     if (calls == N) {
         FILE *f = fopen("chroma-outputs.bin", "wb");
@@ -108,4 +144,5 @@ chroma_wrapper(int *dest, int bx, int by, short ******mv, int list, short ref,
         }
         exit(0);
     }
+#endif
 }

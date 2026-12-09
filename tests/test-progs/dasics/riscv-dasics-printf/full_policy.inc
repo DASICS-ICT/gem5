@@ -20,7 +20,7 @@
     .endr
     .endm
 
-    .macro full_enter
+    .macro full_enter cfg_label=, cfg_word=0
     .globl roi_save_start, roi_save_end
     .globl gate_proreg_g, gate_proreg_f, gate_clr_g, gate_clr_f
 roi_save_start:
@@ -29,7 +29,22 @@ roi_save_start:
 #if !SOFTWARE_REGS
     .space  4 * (62 - 4)            /* Align the end of both entry policies. */
 #endif
+    /* A configured gate issues one policy word before protection. A gate
+     * using the CPU default skips the slot with its existing entry jump. */
+    .ifnb \cfg_label
+    .globl \cfg_label
+    .if !\cfg_word
+\cfg_label:
+    .word 0
+    .endif
+    .endif
 .Lfull_enter:
+    .ifnb \cfg_label
+    .if \cfg_word
+\cfg_label:
+    .word \cfg_word
+    .endif
+    .endif
 #if SOFTWARE_REGS
     full_context_transfer sd, fsd
     .irp i,FULL_SAVED

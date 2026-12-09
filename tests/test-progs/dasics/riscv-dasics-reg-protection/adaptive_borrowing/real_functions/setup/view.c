@@ -9,6 +9,11 @@
 #include "mb_access.h"
 #include "refbuf.h"
 
+#ifdef DASICS_JOINT_CHECKS
+#include "checks.h"
+
+#endif
+
 #define SHARED __attribute__((section(".h264.shared"), aligned(8)))
 /* Stable diagnostic IDs keep layout and retired PCs comparable across builds.
  */
@@ -68,8 +73,10 @@ SHARED static short vectors[NX][NY][2], *vectorcell[NX][NY], **vectorrow[NX],
     ***vectorlist[2];
 uintptr_t h_ranges[6];
 static const int masks[8] = {0, 1, 0x101, 5, 0x505, 0x5555, 0xf0f, 0xffff};
+#if !defined(DASICS_JOINT_CHECKS) && !defined(DASICS_HELDOUT)
 static int snapshots[CALLS][41 * NPOS], sizes[CALLS];
 static int metadata[CALLS][8];
+#endif
 static unsigned calls;
 static void
 setup(short ref, int list)
@@ -212,9 +219,15 @@ setup_wrapper(short ref, int list)
     src_search_setup_done[list][ref] = done;
 #endif
     REQUIRE(135, done == 1 && (row == FastLine16Y_11 || row == UMVLine16Y_11));
+#ifndef DASICS_HELDOUT
     int meta[8] = {img->current_mb_nr,   list, ref, n, cx, cy, done,
                    row == FastLine16Y_11};
+#ifdef DASICS_JOINT_CHECKS
+    joint_begin(JointSetup, img->number, meta, 8, 41 * n);
+#else
     memcpy(metadata[calls], meta, sizeof(meta));
+#endif
+#endif
     for (int t = 1; t <= 7; t++) {
         for (int k = 0; k < 16; k++) {
             if (masks[t] & (1 << k)) {
@@ -225,12 +238,22 @@ setup_wrapper(short ref, int list)
                 int *out = sad[t][k];
                 memcpy(original, out, n * sizeof(int));
 #endif
+#ifdef DASICS_JOINT_CHECKS
+                joint_words(out, n);
+#elif !defined(DASICS_HELDOUT)
                 memcpy(&snapshots[calls][count], out, n * sizeof(int));
+#endif
                 count += n;
             }
         }
     }
     REQUIRE(148, count == 41 * n);
+#ifdef DASICS_HELDOUT
+    calls = 1;
+#elif defined(DASICS_JOINT_CHECKS)
+    ++calls;
+    joint_complete(JointSetup);
+#else
     sizes[calls] = count;
     if (++calls == CALLS) {
         FILE *f = fopen("setup-check.bin", "wb");
@@ -243,4 +266,5 @@ setup_wrapper(short ref, int list)
         REQUIRE(156, fclose(f) == 0);
         exit(0);
     }
+#endif
 }

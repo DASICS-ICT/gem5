@@ -13,6 +13,7 @@
 - [2026-12-07 · mainSort 及四个真实函数的 0–8 拍等待扫描与软件门实测](experiments/2026-12-07-borrow-delay-sweep.md)
 - [2026-12-07 · 共享计数器与真实函数借号收益，含软件门和 B 执行段对照](experiments/2026-12-07-adaptive-borrowing.md)
 - [2026-12-07 · 单条动态指令借号与等待普通号的八对干预](experiments/2026-12-07-single-decision.md)
+- [2026-12-09 · H.264 两个可信调用门的策略切换与留出帧五组周期对照](experiments/2026-12-09-h264-joint.md)
 
 ## 测试范围
 

@@ -1,0 +1,39 @@
+{
+    "platform": "v5_full",
+    "roi": {
+        "frame": 2,
+        "first_mb": 0,
+        "last_mb_inclusive": 6,
+        "next_mb_boundary": 7
+    },
+    "workload": [
+        "-d",
+        "foreman_test_encoder_baseline.cfg"
+    ],
+    "policies": {
+        "sw": "software",
+        "off": [
+            "off/off",
+            "off/off"
+        ],
+        "immediate": [
+            "0/off",
+            "0/off"
+        ],
+        "auto": [
+            "AUTO/off",
+            "AUTO/off"
+        ],
+        "per-function": [
+            "0/off",
+            "off/off"
+        ]
+    },
+    "gate_order": [
+        "SetupFastFullPelSearch",
+        "OneComponentChromaPrediction4x4"
+    ],
+    "metric":
+        "CPU cycles between the retiring MB0-begin and MB7-begin markers",
+    "selection_data": "frame=1 natural prefix only"
+}
