@@ -50,6 +50,7 @@
 #include <utility>
 
 #include "base/bitfield.hh"
+#include "base/sat_counter.hh"
 #include "base/statistics.hh"
 #include "config/use_dasics.hh"
 #include "cpu/o3/comm.hh"
@@ -230,6 +231,12 @@ class Rename
     /** Select an eligible committed hold from the configured candidates. */
     std::optional<RegId> dasicsBorrowSource(const DynInstPtr &inst,
                                             ThreadID tid) const;
+    /** Time a loan from the first eligible cycle without reserving it. */
+    bool waitForRegLoan(const DynInstPtr &inst, ThreadID tid,
+                        const RegId &source, uint8_t delay);
+    /** Arm next-cycle feedback on the first AUTO decision for this owner. */
+    uint8_t autoRegLoanDelay(const DynInstPtr &inst, ThreadID tid,
+                             const RegId &source);
     /** Transfer recovery to the context slot after this exact SAVE retires. */
     void retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr);
     /** Observe a failed allocation for a destination or a restored source. */
@@ -237,6 +244,8 @@ class Rename
                       const RegId *restore = nullptr) const;
     /** Check DASICS permissions and apply the authorized rename operation. */
     void handleDasicsRename(const DynInstPtr &inst, ThreadID tid);
+    void setRegLoanPolicy(ThreadID tid, InstSeqNum seq_num,
+                          std::optional<StaticInst::RegLoanPolicy> policy);
     /** Apply a trusted protect or clear request to this thread's mappings. */
     Fault applyRegRequest(const DynInstPtr &inst, ThreadID tid,
                           const StaticInst::RegProtectionRequest &request);
@@ -388,6 +397,43 @@ class Rename
     std::list<RenameHistory> historyBuffer[MaxThreads];
 
 #if USE_DASICS
+    struct RegLoanPolicyState
+    {
+        // An absent override inherits the CPU policy, including after LEAVE.
+        std::optional<StaticInst::RegLoanPolicy> current;
+        struct Change
+        {
+            InstSeqNum seqNum;
+            std::optional<StaticInst::RegLoanPolicy> previous;
+        };
+        // Only changes awaiting commit need an undo record, youngest first.
+        std::list<Change> history;
+        // Only the current head can wait; the deadline is valid for this SN.
+        InstSeqNum waitingOwner = 0;
+        Cycles deadline;
+
+        // Predictor learning survives CFG/LEAVE and is private to each pool.
+        SatCounter8 integerScore{2, 2};
+        SatCounter8 floatingScore{2, 2};
+        SatCounter8 &
+        scoreFor(RegClassType bank)
+        {
+            assert(bank == IntRegClass || bank == FloatRegClass);
+            return bank == IntRegClass ? integerScore : floatingScore;
+        }
+
+        struct Sample
+        {
+            InstSeqNum owner;
+            RegClassType bank;
+            Cycles decisionCycle;
+        };
+        // Waiting stops Rename; immediate borrowing occupies pendingBorrow.
+        // Each thread can start at most one observation per cycle.
+        std::optional<Sample> pendingSample;
+    };
+    RegLoanPolicyState regLoanPolicies[MaxThreads];
+
     class RestoreState
     {
       private:

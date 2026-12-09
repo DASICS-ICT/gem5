@@ -1343,7 +1343,8 @@ decode QUADRANT default Unknown::unknown() {
             0x1: decode FUNCT3 {
                 // FUNCT3 (inst[14:12]) selects the DASICS operation:
                 // 0: DASICSCALL.J, 1: DASICSCALL.JR, 2: CLR.G.I,
-                // 3: PROREG.G, 4: PROREG.F, 5: LEAVE, 6: CLR.F.I.
+                // 3: PROREG.G, 4: PROREG.F, 5: LEAVE, 6: CLR.F.I,
+                // 7: REGLOAN.CFG.
                 0x0: DasicsCallJ::dasicscall_j({{
                     ra = rvSext(PC + 4);
                     NPC = rvSext(PC + imm);
@@ -1399,6 +1400,9 @@ decode QUADRANT default Unknown::unknown() {
                 // IMM12 bit i selects fti, for i = 0 through 6.
                 0x6: DasicsClrI::clr_f_i(
                     FloatRegClass, IsRenamePermissionRequired, No_OpClass);
+                // Bits [23:20] select the integer policy, [27:24] floating.
+                0x7: DasicsRegLoanCfg::regloan_cfg(
+                    IsRenamePermissionRequired, No_OpClass);
             }
         }
 #endif // USE_DASICS

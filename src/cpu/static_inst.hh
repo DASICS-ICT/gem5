@@ -45,6 +45,7 @@
 
 #include <array>
 #include <bitset>
+#include <cassert>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -323,6 +324,30 @@ class StaticInst : public RefCounted, public StaticInstFlags
      */
     virtual std::optional<RegProtectionRequest>
     regProtectionRequest(ExecContext *) const
+    {
+        return std::nullopt;
+    }
+
+    /** Per-pool encodings: 0-13 wait cycles, 14 automatic, 15 disabled. */
+    struct RegLoanPolicy
+    {
+        static constexpr uint8_t Auto = 0xe;
+        static constexpr uint8_t Off = 0xf;
+        uint8_t integer;
+        uint8_t floatingPoint;
+        bool operator==(const RegLoanPolicy &) const = default;
+
+        uint8_t
+        forBank(RegClassType bank) const
+        {
+            assert(bank == IntRegClass || bank == FloatRegClass);
+            return bank == IntRegClass ? integer : floatingPoint;
+        }
+    };
+
+    /** A configuration writes both policies, even when both are zero. */
+    virtual std::optional<RegLoanPolicy>
+    regLoanPolicy() const
     {
         return std::nullopt;
     }

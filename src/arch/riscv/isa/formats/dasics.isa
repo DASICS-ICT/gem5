@@ -248,9 +248,9 @@ def template DasicsClrIDeclare {{
     };
 }};
 
-def template DasicsClrIDecode {{
-    // Only the low seven mask bits vary within each CLR encoding.
-    if (RD != 0 || RS1 != 0 || bits(IMM12, 11, 7) != 0) {
+def template DasicsUnsignedImmDecode {{
+    // Only the low immediate bits vary; both register fields are reserved.
+    if (RD != 0 || RS1 != 0 || bits(IMM12, 11, %(imm_bits)s) != 0) {
         return new Unknown(machInst);
     }
     return new %(class_name)s(machInst);
@@ -269,6 +269,7 @@ def format DasicsClrI(reg_class, *opt_flags) {{
     iop = InstObjParams(name.replace("_", "."), Name, "ImmOp<uint16_t>",
         {"imm_code": "imm = IMM12;"}, opt_flags)
     iop.reg_class = reg_class
+    iop.imm_bits = 7
     iop.action = "Clear"
     iop.split_bit = 3
     # t3 starts at x28, whereas ft3 immediately follows ft2.
@@ -278,11 +279,69 @@ def format DasicsClrI(reg_class, *opt_flags) {{
     }[reg_class]
     header_output = DasicsClrIDeclare.subst(iop)
     decoder_output = ImmConstructor.subst(iop)
-    decode_block = DasicsClrIDecode.subst(iop)
+    decode_block = DasicsUnsignedImmDecode.subst(iop)
     exec_output = (DasicsTrustedRenameAccess.subst(iop) +
                    DasicsImmediateRegRequest.subst(iop) +
                    DasicsRegProtectionExecute.subst(iop) +
                    DasicsClrIDisassembly.subst(iop))
+}};
+
+def template DasicsRegLoanCfgDeclare {{
+    class %(class_name)s : public %(base_class)s
+    {
+      private:
+        %(reg_idx_arr_decl)s;
+
+      public:
+        %(class_name)s(ExtMachInst machInst);
+        Fault checkRenameAccess(ExecContext *xc) const override;
+
+        std::optional<RegLoanPolicy>
+        regLoanPolicy() const override
+        {
+            return RegLoanPolicy{static_cast<uint8_t>(bits(imm, 3, 0)),
+                                 static_cast<uint8_t>(bits(imm, 7, 4))};
+        }
+
+        // CPU models without Rename rely on the execution-time check.
+        Fault
+        execute(ExecContext *xc, trace::InstRecord *) const override
+        {
+            return checkRenameAccess(xc);
+        }
+
+        std::string generateDisassembly(Addr pc,
+            const loader::SymbolTable *symtab) const override;
+    };
+}};
+
+def template DasicsRegLoanCfgDisassembly {{
+    std::string
+    %(class_name)s::generateDisassembly(
+            Addr pc, const loader::SymbolTable *symtab) const
+    {
+        const auto policyName = [](unsigned policy) -> std::string {
+            switch (policy) {
+              case RegLoanPolicy::Auto: return "auto";
+              case RegLoanPolicy::Off: return "off";
+              default: return std::to_string(policy);
+            }
+        };
+        const auto policy = *regLoanPolicy();
+        return csprintf("%s %s, %s", mnemonic, policyName(policy.integer),
+                        policyName(policy.floatingPoint));
+    }
+}};
+
+def format DasicsRegLoanCfg(*opt_flags) {{
+    iop = InstObjParams(name.replace("_", "."), Name, "ImmOp<uint16_t>",
+        {"imm_code": "imm = IMM12;"}, opt_flags)
+    iop.imm_bits = 8
+    header_output = DasicsRegLoanCfgDeclare.subst(iop)
+    decoder_output = ImmConstructor.subst(iop)
+    decode_block = DasicsUnsignedImmDecode.subst(iop)
+    exec_output = (DasicsTrustedRenameAccess.subst(iop) +
+                   DasicsRegLoanCfgDisassembly.subst(iop))
 }};
 
 def template DasicsLeaveDeclare {{

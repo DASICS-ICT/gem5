@@ -42,6 +42,16 @@ make dasics-clean TEST=riscv-dasics-reg-protection
 根 Makefile 从 `run-result.txt` 读取软件门 `normal` 的总周期，包含启动和自检。
 本组用例用于功能验收；软件门的每次调用开销见下文的 ROI 测量。
 
+## 可信调用门的借号策略
+
+`regloan.cfg G, F` 按整数池、浮点池的顺序设置当前线程的借号策略。可信 U/S 调用门可分别选择立即借（0）、固定等待 1–13 拍、`auto` 或 `off`。普通物理号始终优先，`LEAVE` 恢复 CPU 默认策略。每个池的 AUTO 计数器在调用之间保留历史。
+
+从本用例目录运行专用回归，输出目录须为新目录。用例覆盖可信执行、非法编码、误预测撤销，以及受控压力下的双池策略。[回归入口](regloan_cfg/run.py)
+
+```bash
+python3 -B regloan_cfg/run.py build/runs/regloan-cfg-check
+```
+
 ## 两个不可信目标的顺序调用
 
 `sequence-sw` 与 `sequence-gf` 在一次启动中执行 `A → B → A → C → A`。

@@ -263,6 +263,9 @@ Rename::startupStage()
 void
 Rename::clearStates(ThreadID tid)
 {
+#if USE_DASICS
+    regLoanPolicies[tid] = {};
+#endif
     renameStatus[tid] = Idle;
 
     freeEntries[tid].iqEntries = iew_ptr->instQueue.numFreeEntries(tid);
@@ -306,6 +309,9 @@ Rename::resetStage()
 
     // Grab the number of free entries directly from the stages.
     for (ThreadID tid = 0; tid < numThreads; tid++) {
+#if USE_DASICS
+        regLoanPolicies[tid] = {};
+#endif
         renameStatus[tid] = Idle;
 
         freeEntries[tid].iqEntries = iew_ptr->instQueue.numFreeEntries(tid);
@@ -357,6 +363,13 @@ bool
 Rename::isDrained() const
 {
     for (ThreadID tid = 0; tid < numThreads; tid++) {
+#if USE_DASICS
+        if (!regLoanPolicies[tid].history.empty() ||
+            regLoanPolicies[tid].waitingOwner ||
+            regLoanPolicies[tid].pendingSample) {
+            return false;
+        }
+#endif
         if (instsInProgress[tid] != 0 ||
             !historyBuffer[tid].empty() ||
             !skidBuffer[tid].empty() ||
@@ -377,6 +390,11 @@ void
 Rename::drainSanityCheck() const
 {
     for (ThreadID tid = 0; tid < numThreads; tid++) {
+#if USE_DASICS
+        assert(regLoanPolicies[tid].history.empty());
+        assert(!regLoanPolicies[tid].waitingOwner);
+        assert(!regLoanPolicies[tid].pendingSample);
+#endif
         assert(historyBuffer[tid].empty());
         assert(insts[tid].empty());
         assert(skidBuffer[tid].empty());
@@ -451,6 +469,23 @@ Rename::squash(const InstSeqNum &squash_seq_num, ThreadID tid)
 
     doSquash(squash_seq_num, tid);
 #if USE_DASICS
+    auto &loans = regLoanPolicies[tid];
+    auto &sample = loans.pendingSample;
+    if (sample && sample->owner > squash_seq_num) {
+        DPRINTF(O3RegPressure,
+                "%s loan-auto-skip tid=%u sn=%llu "
+                "reason=squash boundary=%llu\n",
+                sample->bank == IntRegClass ? "PRF" : "FPR", tid,
+                sample->owner, squash_seq_num);
+        sample.reset();
+    }
+    if (loans.waitingOwner > squash_seq_num) {
+        DPRINTF(O3RegPressure,
+                "loan-wait-squash tid=%u sn=%llu "
+                "boundary=%llu\n",
+                tid, loans.waitingOwner, squash_seq_num);
+        loans.waitingOwner = 0;
+    }
     if (pendingBorrow.saveSeqNum > squash_seq_num) {
         assert(!pendingBorrow.saveRetired);
         DPRINTF(O3RegPressure,
@@ -499,7 +534,40 @@ Rename::tick()
 #endif
         status_change = checkSignalsAndUpdate(tid) || status_change;
 
+#if USE_DASICS
+        // Sample after squash/reclaims and before this cycle's allocations.
+        auto &loans = regLoanPolicies[tid];
+        const auto sample = std::exchange(loans.pendingSample, std::nullopt);
+        const unsigned free =
+            sample ? renameMap[tid]->numFreeEntries(sample->bank) : 0;
+#endif
         rename(status_change, tid);
+#if USE_DASICS
+        // Publish after Rename so a simultaneous decision reads the old score.
+        if (sample) {
+            const char *bank = sample->bank == IntRegClass ? "PRF" : "FPR";
+            if (cpu->curCycle() == sample->decisionCycle + Cycles(1)) {
+                auto &score = loans.scoreFor(sample->bank);
+                const unsigned before = score;
+                if (free) {
+                    ++score;
+                } else {
+                    --score;
+                }
+                DPRINTF(O3RegPressure,
+                        "%s loan-auto-train tid=%u sn=%llu "
+                        "free=%u before=%u after=%u\n",
+                        bank, tid, sample->owner, free, before,
+                        static_cast<unsigned>(score));
+            } else {
+                // A suspended thread can miss its next-cycle observation.
+                DPRINTF(O3RegPressure,
+                        "%s loan-auto-skip tid=%u sn=%llu "
+                        "reason=missed\n",
+                        bank, tid, sample->owner);
+            }
+        }
+#endif
     }
 
     if (status_change) {
@@ -820,10 +888,32 @@ Rename::renameInsts(ThreadID tid)
                 }
             }
 #if USE_DASICS
-            if (const auto source = dasicsBorrowSource(inst, tid)) {
+            const auto source = dasicsBorrowSource(inst, tid);
+            const auto &policy = regLoanPolicies[tid].current;
+            const uint8_t mode =
+                source && policy ? policy->forBank(source->classValue()) : 0;
+            if (source && mode == StaticInst::RegLoanPolicy::Off) {
+                // Keep the candidate held and use the normal PRF stall below.
+                DPRINTF(O3RegPressure,
+                        "%s loan-off tid=%u sn=%llu pc=0x%x phys=%u "
+                        "gen=%llu free=%u sq_free=%d\n",
+                        UnifiedRenameMap::dasicsTraceBank(*source), tid,
+                        inst->seqNum, inst->pcState().instAddr(),
+                        saveCandidate(*source).phys->index(),
+                        saveCandidate(*source).generation,
+                        renameMap[tid]->numFreeEntries(source->classValue()),
+                        calcFreeSQEntries(tid));
+            } else if (source) {
                 insts_to_rename.push_front(inst);
                 if (calcFreeSQEntries(tid) <= 0) {
                     incrFullStat(SQ);
+                    break;
+                }
+                const uint8_t delay =
+                    mode == StaticInst::RegLoanPolicy::Auto
+                        ? autoRegLoanDelay(inst, tid, *source)
+                        : mode;
+                if (delay && waitForRegLoan(inst, tid, *source, delay)) {
                     break;
                 }
                 const auto &candidate = saveCandidate(*source);
@@ -909,6 +999,15 @@ Rename::renameInsts(ThreadID tid)
         }
 
 #if USE_DASICS
+        auto &loans = regLoanPolicies[tid];
+        if (loans.waitingOwner == inst->seqNum) {
+            assert(!reserved);
+            DPRINTF(O3RegPressure,
+                    "loan-wait-ordinary tid=%u sn=%llu "
+                    "pc=0x%x\n",
+                    tid, inst->seqNum, inst->pcState().instAddr());
+            loans.waitingOwner = 0;
+        }
         handleDasicsRename(inst, tid);
         inst->isDasicsSaveBorrower = reserved;
         // IQ consumes its own retirement feedback, even if it arrived before
@@ -1099,9 +1198,31 @@ Rename::unblock(ThreadID tid)
     return false;
 }
 
+#if USE_DASICS
+static inline int
+traceLoanPolicy(const std::optional<StaticInst::RegLoanPolicy> &policy)
+{
+    return policy ? (policy->floatingPoint << 4) | policy->integer : -1;
+}
+#endif
+
 void
 Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
 {
+#if USE_DASICS
+    auto &loans = regLoanPolicies[tid];
+    while (!loans.history.empty() &&
+           loans.history.front().seqNum > squashed_seq_num) {
+        const auto &entry = loans.history.front();
+        DPRINTF(Rename,
+                "[tid:%i] [sn:%llu] regloan policy undo "
+                "old=%d new=%d\n",
+                tid, entry.seqNum, traceLoanPolicy(loans.current),
+                traceLoanPolicy(entry.previous));
+        loans.current = entry.previous;
+        loans.history.pop_front();
+    }
+#endif
     auto &history = historyBuffer[tid];
     // Undo changes youngest first, keeping the record at the squash boundary.
     for (auto hb_it = history.begin();
@@ -1221,6 +1342,13 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
 void
 Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
 {
+#if USE_DASICS
+    auto &policy_history = regLoanPolicies[tid].history;
+    while (!policy_history.empty() &&
+           policy_history.back().seqNum <= inst_seq_num) {
+        policy_history.pop_back();
+    }
+#endif
     auto &history = historyBuffer[tid];
     DPRINTF(Rename,
             "[tid:%i] Removing a committed instruction from the "
@@ -1569,6 +1697,57 @@ Rename::dasicsBorrowSource(const DynInstPtr &inst, ThreadID tid) const
     return std::nullopt;
 }
 
+uint8_t
+Rename::autoRegLoanDelay(const DynInstPtr &inst, ThreadID tid,
+                         const RegId &source)
+{
+    auto &loans = regLoanPolicies[tid];
+    if (loans.waitingOwner) {
+        // Only a previous one-cycle choice leaves this AUTO owner waiting.
+        assert(loans.waitingOwner == inst->seqNum);
+        return 1;
+    }
+
+    assert(!loans.pendingSample);
+    const auto bank = source.classValue();
+    const unsigned score = loans.scoreFor(bank);
+    const uint8_t delay = score >= 2;
+    loans.pendingSample = {inst->seqNum, bank, cpu->curCycle()};
+    DPRINTF(O3RegPressure,
+            "%s loan-auto-decision tid=%u sn=%llu pc=0x%x "
+            "score=%u delay=%u\n",
+            UnifiedRenameMap::dasicsTraceBank(source), tid, inst->seqNum,
+            inst->pcState().instAddr(), score, delay);
+    // An immediate choice needs its next CPU tick just as a waiting one does.
+    cpu->activityThisCycle();
+    return delay;
+}
+
+bool
+Rename::waitForRegLoan(const DynInstPtr &inst, ThreadID tid,
+                       const RegId &source, uint8_t delay)
+{
+    auto &loans = regLoanPolicies[tid];
+    const Cycles now = cpu->curCycle();
+    if (!loans.waitingOwner) {
+        loans.waitingOwner = inst->seqNum;
+        loans.deadline = now + Cycles(delay);
+        DPRINTF(O3RegPressure,
+                "%s loan-wait-start tid=%u sn=%llu pc=0x%x delay=%u phys=%u\n",
+                UnifiedRenameMap::dasicsTraceBank(source), tid, inst->seqNum,
+                inst->pcState().instAddr(), delay,
+                saveCandidate(source).phys->index());
+    }
+    assert(loans.waitingOwner == inst->seqNum);
+    if (now < loans.deadline) {
+        // The timer itself can make the head eligible on a later CPU tick.
+        cpu->activityThisCycle();
+        return true;
+    }
+    loans.waitingOwner = 0;
+    return false;
+}
+
 void
 Rename::handleDasicsRename(const DynInstPtr &inst, ThreadID tid)
 {
@@ -1588,11 +1767,28 @@ Rename::handleDasicsRename(const DynInstPtr &inst, ThreadID tid)
             fault = applyRegRequest(inst, tid, *request);
         } else if (static_inst->restoresProtectedRegs()) {
             restoreProtectedRegs(inst, tid);
+            setRegLoanPolicy(tid, inst->seqNum, std::nullopt);
+        } else if (const auto policy = static_inst->regLoanPolicy()) {
+            setRegLoanPolicy(tid, inst->seqNum, policy);
         }
     }
     DPRINTF(Rename, "[tid:%i] [sn:%llu] %s rename access: %s\n", tid,
             inst->seqNum, static_inst->getName(),
             fault == NoFault ? "allowed" : "denied");
+}
+
+void
+Rename::setRegLoanPolicy(ThreadID tid, InstSeqNum seq_num,
+                         std::optional<StaticInst::RegLoanPolicy> policy)
+{
+    auto &state = regLoanPolicies[tid];
+    DPRINTF(Rename, "[tid:%i] [sn:%llu] regloan policy set old=%d new=%d\n",
+            tid, seq_num, traceLoanPolicy(state.current),
+            traceLoanPolicy(policy));
+    if (state.current != policy) {
+        state.history.push_front({seq_num, state.current});
+        state.current = policy;
+    }
 }
 
 Fault
