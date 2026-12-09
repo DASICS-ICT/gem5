@@ -1,0 +1,81 @@
+--- a/src/cpu/o3/rename.cc
++++ b/src/cpu/o3/rename.cc
+@@ -50,6 +50,9 @@
+ #include "base/bitfield.hh"
+ #include "cpu/o3/cpu.hh"
+ #include "cpu/o3/dyn_inst.hh"
++#if USE_DASICS
++#include "cpu/o3/single_borrow_probe.hh"
++#endif
+ #include "cpu/o3/limits.hh"
+ #include "cpu/reg_class.hh"
+ #include "debug/Activity.hh"
+@@ -521,6 +524,7 @@
+
+     doSquash(squash_seq_num, tid);
+ #if USE_DASICS
++    singleBorrowProbe().squash(squash_seq_num);
+     if (observation.owner > squash_seq_num) {
+         observation.squashed = true;
+     }
+@@ -928,6 +932,22 @@
+                 if (calcFreeSQEntries(tid) <= 0) {
+                     incrFullStat(SQ);
+                     break;
++                }
++                auto &probe = singleBorrowProbe();
++                if (probe.watchesOwner(inst)) {
++                    fatal_if(borrowWaitCycles != Cycles(0) || adaptiveIntBorrow ||
++                             tid != 0 || !source->is(IntRegClass),
++                             "Single-owner trial requires fixed immediate integer borrowing");
++                    const auto &candidate = saveCandidate(*source);
++                    if (probe.eligible(inst, source->index(),
++                                       candidate.phys->index(),
++                                       renameMap[tid]->numFreeEntries(IntRegClass))) {
++                        // This owner already sits at the head. Reuse the
++                        // ordinary full-PRF stall without reserving a loan.
++                        blockThisCycle = true;
++                        ++stats.fullRegistersEvents;
++                        break;
++                    }
+                 }
+                 const Cycles now = cpu->curCycle();
+                 Cycles threshold = borrowWaitCycles;
+@@ -1069,7 +1089,15 @@
+ #endif
+         renameSrcRegs(inst, inst->threadNumber);
+
++#if USE_DASICS
++        const bool observeOwner = singleBorrowProbe().watchesOwner(inst);
++        const int freeBefore = observeOwner ?
++            int(renameMap[tid]->numFreeEntries(IntRegClass)) : -1;
++#endif
+         renameDestRegs(inst, inst->threadNumber);
++#if USE_DASICS
++        if (observeOwner) singleBorrowProbe().renamed(inst, freeBefore);
++#endif
+
+         sendToIEW(inst, tid);
+         ++renamed_insts;
+--- a/src/cpu/o3/commit.cc
++++ b/src/cpu/o3/commit.cc
+@@ -54,6 +54,9 @@
+ #include "cpu/exetrace.hh"
+ #include "cpu/o3/cpu.hh"
+ #include "cpu/o3/dyn_inst.hh"
++#if USE_DASICS
++#include "cpu/o3/single_borrow_probe.hh"
++#endif
+ #include "cpu/o3/limits.hh"
+ #include "cpu/o3/thread_state.hh"
+ #include "cpu/timebuf.hh"
+@@ -994,6 +997,9 @@
+                 cpu->commitStats[tid]
+                     ->committedInstType[head_inst->opClass()]++;
+                 stats.committedInstType[tid][head_inst->opClass()]++;
++#if USE_DASICS
++                singleBorrowProbe().retired(head_inst);
++#endif
+                 ppCommit->notify(head_inst);
+                 DPRINTF(O3RegPressure, "PRF retire tid=%u sn=%llu pc=0x%x\n",
+                         tid, head_inst->seqNum,
