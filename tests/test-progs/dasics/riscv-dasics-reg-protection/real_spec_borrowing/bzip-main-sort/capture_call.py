@@ -21,21 +21,21 @@ def main():
         type=Path,
         help="prepared riscv-bzip2 case with licensed test data",
     )
-    parser.add_argument("dataset", choices=("program", "dryer"))
+    parser.add_argument("dataset", choices=("program", "dryer", "byoudoin"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--timeout", type=int, default=900)
     args = parser.parse_args()
-    filename, size, subset = (
-        ("input.program", "5", "all")
-        if args.dataset == "program"
-        else ("dryer.jpg", "2", "test")
-    )
-    outputs = HERE if args.dataset == "program" else HERE / "dryer"
+    filename, size, subset, output_subset = {
+        "program": ("input.program", "5", "all", "test"),
+        "dryer": ("dryer.jpg", "2", "test", "test"),
+        "byoudoin": ("byoudoin.jpg", "5", "train", "train"),
+    }[args.dataset]
+    outputs = HERE if args.dataset == "program" else HERE / args.dataset
     out = (args.output or outputs / "capture").resolve()
     case = args.ordinary.resolve()
     elf = case / "build/bzip2.elf"
     inp = case / "data" / subset / "input" / filename
-    ref = case / "data/test/output" / (filename + ".out")
+    ref = case / "data" / output_subset / "output" / (filename + ".out")
     for p in (elf, inp, ref):
         if not p.is_file():
             raise FileNotFoundError(p)

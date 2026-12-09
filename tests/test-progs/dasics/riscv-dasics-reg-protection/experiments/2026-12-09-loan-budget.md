@@ -1,6 +1,6 @@
 # 每次调用最多借几个整数物理寄存器
 
-在完整 `v5_full` 上，两个 bzip2 输入的首次 `mainSort` 调用都在 **K=2** 时最快，计入 A 恢复后分别比软件门少用 **127,023** 和 **61,663** 周期。相同的五档预算用于 H.264 时，七个连续宏块以**不限**最快，仍比软件门多用 **12,213** 周期。单独测量的 `find_distortion` 则在 **K=4** 时达到不限档的成绩。K 表示一次调用最多能借出多少个为 A 留存的整数物理号。
+在完整 `v5_full` 上，前两个 bzip2 输入的首次 `mainSort` 调用都在 **K=2** 时最快，计入 A 恢复后分别比软件门少用 **127,023** 和 **61,663** 周期。第三个留出输入 `byoudoin.jpg 5` 则以**不限**最快，K=2 比不限多用 **166,506** 周期。相同的五档预算用于 H.264 时，七个连续宏块以**不限**最快，仍比软件门多用 **12,213** 周期。单独测量的 `find_distortion` 在 **K=4** 时达到不限档的成绩。K 表示一次调用最多能借出多少个为 A 留存的整数物理号。
 
 ## 条件与计费
 
@@ -41,6 +41,21 @@
 
 **软件门也需要同批次对照。** 两个 `mainSort` 软件门的 ELF 字节保持一致，改变客体可见的程序路径后，实测周期发生变化。把路径恢复成历史值后，相同模拟器精确复现了旧成绩 83,466,594 和 187,223,677 周期。表中使用本批路径下实际运行的软件门。现有路径控制只能说明执行时间对该条件敏感，无法区分初始栈布局、缓存或其他微架构因素的贡献。[两组路径控制实测值](2026-12-09-loan-budget-argv.csv)
 
+## 12 月 10 日留出输入 · `byoudoin.jpg 5`
+
+为检验前两个输入的 K=2 排名能否复现，事先选定 SPEC CPU2006 `401.bzip2` 官方 train 输入 `byoudoin.jpg 5`，取第一次自然进入的 `mainSort`，块长 499,981 字节。六组沿用同一预算版模拟器、31 个整数候选和原有门 ELF。组间固定客体 `argv[0]` 和工作目录，软件门与硬件门均在 tick 5,683,287,000 进门。普通版 QEMU 跑完官方输入并通过输出核对；gem5 六组运行到本次调用返回、A 导出结果并退出，导出的 `ptr`、`block`、`quadrant`、`ftab` 和 bzip2 算法自身的 `budget` 均与 QEMU 逐字节相同。
+
+| 预算 | 退休 SAVE / LOAD | 进门至门返回（周期） | 进门至 A 退出（周期） | 较软件门节省（周期） |
+|---|---:|---:|---:|---:|
+| 软件门 | 0 / 0 | 48,116,608 | 48,141,585 | — |
+| K=0 | 0 / 0 | 47,921,382 | 47,945,719 | 195,866 |
+| K=1 | 1 / 1 | 47,851,266 | 47,876,473 | 265,112 |
+| K=2 | 2 / 2 | 48,009,605 | 48,032,630 | 108,955 |
+| K=4 | 4 / 4 | 47,963,447 | 47,987,546 | 154,039 |
+| 不限 | 7 / 7 | 47,842,068 | 47,866,124 | 275,461 |
+
+**K=2 比软件门节省 108,955 周期，却排在五个硬件档的最后。** 到门返回时，K=2 已比不限档多用 167,537 周期。门返回至 A 退出这段，K=2 用了 23,025 周期，比不限档少用 1,031，最终差距为 166,506 周期。比较同一硬件门的 K=0，不限档通过允许借号节省 79,595 周期，K=2 则多用 86,911 周期。K=1 只有一对 SAVE/LOAD，比不限档慢 10,349 周期。这三个输入表明，仅凭函数名或借号次数，还不足以选出最快预算。[六组原始周期、退休计数与排名差额](2026-12-10-byoudoin-budget.csv)
+
 ## 复现
 
 从本用例目录运行。准备前一轮联合实验的留出帧批次、含 `bzip-main-sort` 与 `h264-dist` 的真实函数批次，以及具有授权输入和 RV64 构建产物的 SPEC 用例目录。下列示例中，`heldout_batch` 和 `real_batch` 分别为这两个已完成批次的绝对路径。两个新批次名应尚未使用。
@@ -54,3 +69,24 @@ bash adaptive_borrowing/loan_budget/extra/run.sh budget-extra-repeat
 ```
 
 `V5_SPEC_ROOT` 默认取仓库的 `tests/test-progs/spec`。H.264 七宏块和三个单函数的原始轨迹分别保存在 `build/runs/20261209-h264-loan-budget-01/`、`build/runs/20261209-extra-functions-loan-budget-01/`；批次中的逐次数据可按上表边界重新求和。[H.264 预算入口](../adaptive_borrowing/loan_budget/run.sh) · [三个单函数入口](../adaptive_borrowing/loan_budget/extra/run.sh)
+
+**复现留出输入。** 沿用上面两份预算批次。第一份提供模拟器，第二份提供两种门的 ELF、退休事件观测器和完整 `v5_full` 的配置对照。`V5_SPEC_ROOT` 指向已准备好普通版 RV64 ELF 和官方 train 输入、参考输出的 SPEC 用例目录。[留出输入的测量与复核脚本](../adaptive_borrowing/loan_budget/extra/mainsort/holdout.py)
+
+```bash
+export DASICS_LOAN_BUDGET_BATCH="$PWD/build/runs/budget-h264-repeat"
+export DASICS_EXTRA_BATCH="$PWD/build/runs/budget-extra-repeat"
+runner=adaptive_borrowing/loan_budget/extra/mainsort/holdout.py
+python3 -B "$runner" run build/runs/byoudoin-repeat
+```
+
+新批次单独保存每组输出。入口仍按实测时的相对位置构造客体 `argv[0]` 和工作目录，同一检出位置内更换输出批次名即可复用原路径。迁移仓库会改变客体可见的绝对路径前缀，比较绝对周期时需保留这一条件。
+
+已有原始批次时，也可以从退休轨迹和退出 tick 重算六行 CSV，核对每次 SAVE、借用指令和恢复 LOAD，并与归档表比较。
+
+```bash
+export DASICS_EXTRA_BATCH="$PWD/build/runs/20261209-extra-functions-loan-budget-01"
+runner=adaptive_borrowing/loan_budget/extra/mainsort/holdout.py
+result_dir=$(mktemp -d)
+python3 -B "$runner" check build/runs/20261210-bzip2-byoudoin-budget-01 --output "$result_dir"
+cmp "$result_dir/summary.csv" experiments/2026-12-10-byoudoin-budget.csv
+```
