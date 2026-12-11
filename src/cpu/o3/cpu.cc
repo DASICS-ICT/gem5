@@ -44,7 +44,9 @@
 #include "cpu/o3/cpu.hh"
 
 #if USE_DASICS
+#include "arch/riscv/Dasics.hh"
 #include "arch/riscv/insts/mem.hh"
+#include "arch/riscv/isa.hh"
 
 #endif
 #include "cpu/activity.hh"
@@ -1161,6 +1163,14 @@ CPU::addInst(const DynInstPtr &inst)
 }
 
 #if USE_DASICS
+Addr
+CPU::dasicsContextSlotAddr(ThreadID tid, const RegId &arch_reg) const
+{
+    const Addr base =
+        readMiscRegNoEffect(RiscvISA::MISCREG_DASICS_CONTEXT_BASE, tid);
+    return base + RiscvISA::dasicsSaveSlotOffset(arch_reg);
+}
+
 DynInstPtr
 CPU::makeDasicsPrefix(const DynInstPtr &owner, const StaticInstPtr &op,
                       unsigned distance)

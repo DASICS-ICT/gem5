@@ -97,8 +97,10 @@ outside this test's scope.
 the context area's virtual base address. It resets to `0` and preserves
 all 64 bits. It does not enforce alignment, validate virtual addresses, or
 automatically access the context area. Software is responsible for mappings,
-permissions, and pointer validity. Keeping the base unchanged during an active
-call is a software contract; the CSR has no active-call locking mechanism.
+permissions, and pointer validity. Protected calls in one thread context share
+a fixed frame. Software must preserve its base and each live backup until the
+register is restored or overwritten, including after `LEAVE`. Writes to the
+CSR do not check this contract.
 
 | Check | Expected result |
 | --- | --- |

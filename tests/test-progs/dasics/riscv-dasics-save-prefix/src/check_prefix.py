@@ -285,6 +285,7 @@ def check_retirement(events, case):
         return
     if case in (
         "load",
+        "sequential-calls",
         "load-squash",
         "first-rmw",
         "first-rmw-squash",
@@ -302,6 +303,9 @@ def check_retirement(events, case):
             rf"addr={pc('borrower_value')} size=8\b"
         )
         ordered(cold_access, cold, retired("check_callee"), leave_retire)
+    if case == "sequential-calls":
+        check_sequential_calls(events, save, leave_retire)
+        return
     if case == "leave-squash":
         check_leave_squash(
             events, save, resident, callee, leave_slot, leave_retire, freed
@@ -351,6 +355,53 @@ def check_retirement(events, case):
         f"Borrower {owner} issued on P{held} and retired. LEAVE {leave} "
         f"returned callee P{b_phys}. Caller wrote P{new} and verified both "
         "the computed results and the saved value."
+    )
+
+
+def check_sequential_calls(events, save, first_leave):
+    pc, one, retired = events.pc, events.one, events.retired
+    slot = pc("save_address")
+    second_leave = retired("second_leave")
+    first_call = events.symbols["gate_call"]
+    ordered(
+        one(rf"PRF retire tid=0 sn=\d+ pc={first_call:#x}\b"),
+        retired("callee_write"),
+        first_leave,
+        retired("second_protect"),
+        retired("second_call"),
+        retired("second_entry"),
+        retired("second_write"),
+        retired("check_entry"),
+        retired("check_second"),
+        second_leave,
+    )
+    # The second domain sees zero and can replace its own view of s0.
+    executed_operands(events, "check_entry", r"(?:0x)?0")
+    value = pc("second_value")
+    executed_operands(events, "check_second", value, value)
+
+    inject = one(
+        rf"PRF load-inject tid=0 sn=(\d+) owner=(\d+) pc={pc('first_read')} "
+        rf"arch=8 new=(\d+) addr={slot} "
+    )
+    load, owner, phys = inject.groups()
+    require(
+        events.rob_prefixes == [save, load]
+        and events.text.count("PRF save-inject ") == 1
+        and events.text.count("PRF save-sq ") == 1
+        and events.text.count("PRF load-inject ") == 1,
+        "Expected one SAVE in the first call and one LOAD after both calls",
+    )
+    restored = one(
+        rf"PRF leave-slot tid=0 sn={second_leave[1]} arch=8 "
+        rf"old=\d+ addr={slot}\b"
+    )
+    ordered(restored, inject)
+    _, read = check_reloaded_store(events, inject, load, owner, phys)
+    check_load_signature(events, second_leave, read, retired("verify_reuse"))
+    print(
+        f"tid=0 SAVE={save} LOAD={load} slot={slot} value={pc('caller_value')}. "
+        f"Second callee read zero, wrote {value}, and left s0 for A to reload."
     )
 
 
@@ -1349,6 +1400,7 @@ def main():
             "squash",
             "retire",
             "load",
+            "sequential-calls",
             "load-squash",
             "first-rmw",
             "first-rmw-squash",
@@ -1413,6 +1465,7 @@ def main():
             or fp
             or args.case
             in (
+                "sequential-calls",
                 "load-squash",
                 "first-rmw",
                 "first-rmw-squash",

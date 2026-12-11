@@ -211,11 +211,6 @@ class UnifiedRenameMap
      */
     PhysRegFile *regFile;
 
-#if USE_DASICS
-    // A null mapping refers to that register's last captured SAVE address.
-    std::array<Addr, NumDasicsSaveRegs> contextSlotAddrs{};
-#endif
-
   public:
 
     typedef SimpleRenameMap::RenameInfo RenameInfo;
@@ -280,10 +275,9 @@ class UnifiedRenameMap
         const auto phys = savedMapping(arch_reg);
 #if USE_DASICS
         panic_if(!phys,
-                 "Reading DASICS context-backed %s%u at %#x "
-                 "requires an automatic LOAD",
-                 arch_reg.className(), arch_reg.index(),
-                 savedSlotAddr(arch_reg));
+                 "Reading DASICS context-backed %s%u requires an "
+                 "automatic LOAD",
+                 arch_reg.className(), arch_reg.index());
 #endif
         return phys;
     }
@@ -326,29 +320,15 @@ class UnifiedRenameMap
                !renameMaps[reg.classValue()].lookup(reg);
     }
 
+    /** A null mapping restores the register's slot in the fixed frame. */
     void
-    setContextSlot(const RegId &reg, Addr slot_addr)
-    {
-        contextSlotAddrs[dasicsSaveRegIndex(reg)] = slot_addr;
-        renameMaps[reg.classValue()].setEntry(reg, nullptr);
-    }
-
-    /** The SAVE address is meaningful only for a context-backed mapping. */
-    Addr
-    savedSlotAddr(const RegId &reg) const
-    {
-        return isContextSlot(reg) ? contextSlotAddrs[dasicsSaveRegIndex(reg)]
-                                  : 0;
-    }
-
-    /** Reinstall a protection or history entry with its original backing. */
-    void
-    setSavedMapping(const RegId &reg, PhysRegIdPtr phys, Addr slot_addr)
+    setSavedMapping(const RegId &reg, PhysRegIdPtr phys)
     {
         if (phys) {
             setEntry(reg, phys);
         } else {
-            setContextSlot(reg, slot_addr);
+            assert(isDasicsSaveReg(reg));
+            renameMaps[reg.classValue()].setEntry(reg, nullptr);
         }
     }
 

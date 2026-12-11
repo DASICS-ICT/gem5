@@ -75,7 +75,7 @@ class Store : public MemInst
 #if USE_DASICS
 /** Internal O3 timing store for the register's fixed trusted context slot. */
 const StaticInstPtr &dasicsSaveInst(const RegId &arch_reg);
-/** Internal O3 timing load of the register from its recorded SAVE address. */
+/** Internal O3 timing load from the register's fixed context-frame slot. */
 const StaticInstPtr &dasicsLoadInst(const RegId &arch_reg);
 #endif
 

@@ -1029,7 +1029,6 @@ Commit::commitInsts()
                     auto &feedback = toIEW->commitInfo[tid];
                     assert(!feedback.dasicsSaveRetired);
                     feedback.dasicsSaveRetired = head_inst->seqNum;
-                    feedback.dasicsSaveAddr = head_inst->effAddr;
                     lastCommitedSeqNum[tid] = head_inst->seqNum;
                     DPRINTF(O3RegPressure,
                             "%s save-retire tid=%u sn=%llu owner=%llu\n",
@@ -1331,14 +1330,13 @@ Commit::commitHead(const DynInstPtr &head_inst, unsigned inst_num)
 
 #if USE_DASICS
     for (const auto &mapping : head_inst->getRegMappingUpdates()) {
-        renameMap[tid]->setSavedMapping(mapping.archReg, mapping.physReg,
-                                        mapping.slotAddr);
+        renameMap[tid]->setSavedMapping(mapping.archReg, mapping.physReg);
         if (!mapping.physReg) {
             DPRINTF(O3RegPressure,
                     "%s slot-commit tid=%u sn=%llu arch=%u addr=%#x\n",
                     UnifiedRenameMap::dasicsTraceBank(mapping.archReg), tid,
                     head_inst->seqNum, mapping.archReg.index(),
-                    mapping.slotAddr);
+                    cpu->dasicsContextSlotAddr(tid, mapping.archReg));
         }
         renameMap[tid]->setRegUnreadable(mapping.archReg, mapping.unreadable);
     }

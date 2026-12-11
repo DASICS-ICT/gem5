@@ -202,9 +202,8 @@ struct TimeStruct
         /// retired or squashed sequence number.
         InstSeqNum doneSeqNum = 0; // *F, I
 #if USE_DASICS
-        // Only a successfully retired SAVE publishes its effective address.
+        // Only a successfully retired SAVE can release its held register.
         InstSeqNum dasicsSaveRetired = 0;
-        Addr dasicsSaveAddr = 0;
 #endif
 
         /// Tell Rename how many free entries it has in the ROB

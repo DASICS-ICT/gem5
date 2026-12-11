@@ -11,6 +11,8 @@ else ifeq ($(SAVE_CASE),retire)
 PROGRAM := riscv-dasics-save-retire
 else ifeq ($(SAVE_CASE),load)
 PROGRAM := riscv-dasics-save-load
+else ifeq ($(SAVE_CASE),sequential-calls)
+PROGRAM := riscv-dasics-save-sequential-calls
 else ifeq ($(SAVE_CASE),load-squash)
 PROGRAM := riscv-dasics-save-load-squash
 else ifeq ($(SAVE_CASE),first-rmw)
@@ -57,7 +59,7 @@ fpr-borrow-roi:
 	    OUT="$(if $(filter command line,$(origin OUT)),$(OUT),../build/riscv-dasics-fpr-borrow-roi.elf)"
 
 COMMON := ../../riscv-dasics-reg-protection/src
-LOAD_VARIANTS := load-squash first-rmw first-rmw-squash leave-squash
+LOAD_VARIANTS := load-squash first-rmw first-rmw-squash leave-squash sequential-calls
 CFLAGS := -march=rv64imafdc_zicsr -mabi=lp64d -nostdlib -nostartfiles -static -I$(COMMON)
 LDFLAGS := -no-pie -Wl,--build-id=none -Wl,-T,$(COMMON)/link.ld
 ifneq ($(filter load $(LOAD_VARIANTS),$(SAVE_CASE)),)

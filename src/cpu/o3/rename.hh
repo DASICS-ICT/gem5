@@ -238,7 +238,7 @@ class Rename
     uint8_t autoRegLoanDelay(const DynInstPtr &inst, ThreadID tid,
                              const RegId &source);
     /** Transfer recovery to the context slot after this exact SAVE retires. */
-    void retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr);
+    void retireDasicsSave(ThreadID tid, InstSeqNum save_sn);
     /** Observe a failed allocation for a destination or a restored source. */
     void traceRegWait(const DynInstPtr &head, RegClassType bank,
                       const RegId *restore = nullptr) const;
@@ -388,8 +388,6 @@ class Rename
         RenameKind renameKind;
         /** Whether the old RAT entry supplied zero for source reads. */
         bool prevUnreadable : 1;
-        /** Actual SAVE address when the superseded mapping was in memory. */
-        Addr prevSlotAddr = 0;
 #endif
     };
 
@@ -485,13 +483,6 @@ class Rename
                            : nullptr;
             }
 
-            bool
-            inContext(const RegId &reg) const
-            {
-                const auto slot = slotIndex(reg);
-                return valid.test(slot) && !mappings[slot];
-            }
-
             template <class Consumer>
             void
             consumeAll(Consumer &consume)
@@ -508,9 +499,6 @@ class Rename
 
         Slots<IntRegClass, 1> intSlots;
         Slots<FloatRegClass, 0> floatSlots;
-        // Each spilled mapping retains the address captured by its own SAVE.
-        std::array<Addr, UnifiedRenameMap::NumDasicsSaveRegs>
-            contextSlotAddrs{};
 
       public:
         PhysRegIdPtr
@@ -521,7 +509,7 @@ class Rename
         }
 
         void
-        moveToContextSlot(const RegId &reg, PhysRegIdPtr phys, Addr slot_addr)
+        moveToContextSlot(const RegId &reg, PhysRegIdPtr phys)
         {
             assert(UnifiedRenameMap::isDasicsSaveReg(reg) && phys &&
                    readableSavedMapping(reg) == phys);
@@ -530,17 +518,6 @@ class Rename
             } else {
                 floatSlots.mappings[floatSlots.slotIndex(reg)] = nullptr;
             }
-            contextSlotAddrs[UnifiedRenameMap::dasicsSaveRegIndex(reg)] =
-                slot_addr;
-        }
-
-        Addr
-        savedSlotAddr(const RegId &reg) const
-        {
-            assert(UnifiedRenameMap::isDasicsSaveReg(reg));
-            assert(reg.is(IntRegClass) ? intSlots.inContext(reg)
-                                       : floatSlots.inContext(reg));
-            return contextSlotAddrs[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
         }
 
         bool
@@ -552,17 +529,12 @@ class Rename
         }
 
         void
-        save(const RegId &reg, PhysRegIdPtr mapping, bool unreadable,
-             Addr slot_addr)
+        save(const RegId &reg, PhysRegIdPtr mapping, bool unreadable)
         {
             if (reg.is(IntRegClass)) {
                 intSlots.save(reg, mapping, unreadable);
             } else {
                 floatSlots.save(reg, mapping, unreadable);
-            }
-            if (!mapping) {
-                const auto slot = UnifiedRenameMap::dasicsSaveRegIndex(reg);
-                contextSlotAddrs[slot] = slot_addr;
             }
         }
 

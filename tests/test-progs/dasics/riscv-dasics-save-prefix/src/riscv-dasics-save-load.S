@@ -62,6 +62,9 @@ prefix_check_callee:
 prefix_leave:
     .word   0x0000500b              /* leave */
 
+#ifdef SECOND_CALL
+    second_call
+#endif
 #ifdef SQUASH_LEAVE
 prefix_first_read:
     sd      s0, -8(sp)

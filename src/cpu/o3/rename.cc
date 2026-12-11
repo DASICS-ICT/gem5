@@ -528,8 +528,7 @@ Rename::tick()
 #if USE_DASICS
         if (const auto save_sn =
                 fromCommit->commitInfo[tid].dasicsSaveRetired) {
-            retireDasicsSave(tid, save_sn,
-                             fromCommit->commitInfo[tid].dasicsSaveAddr);
+            retireDasicsSave(tid, save_sn);
         }
 #endif
         status_change = checkSignalsAndUpdate(tid) || status_change;
@@ -758,7 +757,6 @@ Rename::renameInsts(ThreadID tid)
             const auto bit = findLsbSet(mask);
             const auto cls = bit < 32 ? IntRegClass : FloatRegClass;
             const auto source = (*classes.at(cls))[bit % 32];
-            const Addr slot = renameMap[tid]->savedSlotAddr(source);
             const auto free = renameMap[tid]->numFreeEntries(cls);
             if (free == 0) {
                 if (GEM5_UNLIKELY(TRACING_ON && debug::O3RegProgress)) {
@@ -769,7 +767,9 @@ Rename::renameInsts(ThreadID tid)
                         "addr=%#x dests=%u need=1 free=%u\n",
                         UnifiedRenameMap::dasicsTraceBank(source), tid,
                         inst->seqNum, inst->pcState().instAddr(),
-                        source.index(), slot, inst->numDestRegs(cls), free);
+                        source.index(),
+                        cpu->dasicsContextSlotAddr(tid, source),
+                        inst->numDestRegs(cls), free);
                 ++stats.fullRegistersEvents;
                 break;
             }
@@ -783,6 +783,8 @@ Rename::renameInsts(ThreadID tid)
                 (!emptyROB[tid] || instsInProgress[tid] || renamed_insts)) {
                 break;
             }
+            const Addr slot = cpu->dasicsContextSlotAddr(tid, source);
+
             // Rechecking the speculative RAT on retry omits this source once
             // its LOAD has a physical mapping, even while data is pending.
             const auto load =
@@ -1250,10 +1252,8 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
                 // Younger changes are undone. The RAT holds the caller's
                 // mapping and visibility that LEAVE consumed from this slot.
                 state.save(hb_it->archReg, hb_it->newPhysReg,
-                           map.isRegUnreadable(hb_it->archReg),
-                           map.savedSlotAddr(hb_it->archReg));
-                map.setSavedMapping(hb_it->archReg, hb_it->prevPhysReg,
-                                    hb_it->prevSlotAddr);
+                           map.isRegUnreadable(hb_it->archReg));
+                map.setSavedMapping(hb_it->archReg, hb_it->prevPhysReg);
             } else if (hb_it->renameKind == RenameKind::Proreg) {
                 assert(hb_it->prevPhysReg == hb_it->newPhysReg);
                 state.undoSave(hb_it->archReg, hb_it->prevPhysReg);
@@ -1276,8 +1276,8 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
             // Tell the rename map to set the architected register to the
             // previous physical register that it was renamed to.
 #if USE_DASICS
-            renameMap[tid]->setSavedMapping(hb_it->archReg, hb_it->prevPhysReg,
-                                            hb_it->prevSlotAddr);
+            renameMap[tid]->setSavedMapping(hb_it->archReg,
+                                            hb_it->prevPhysReg);
             if (hb_it->archReg.is(IntRegClass) ||
                 hb_it->archReg.is(FloatRegClass)) {
                 // Source reads must use the restored mapping's visibility.
@@ -1290,7 +1290,8 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
                         "phys=%u addr=%#x\n",
                         UnifiedRenameMap::dasicsTraceBank(hb_it->archReg), tid,
                         hb_it->instSeqNum, hb_it->archReg.index(),
-                        hb_it->newPhysReg->index(), hb_it->prevSlotAddr);
+                        hb_it->newPhysReg->index(),
+                        cpu->dasicsContextSlotAddr(tid, hb_it->archReg));
             }
 #else
             renameMap[tid]->setEntry(hb_it->archReg, hb_it->prevPhysReg);
@@ -1574,7 +1575,7 @@ Rename::traceRegWait(const DynInstPtr &head, RegClassType bank,
 }
 
 void
-Rename::retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr)
+Rename::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
 {
     panic_if(pendingBorrow.saveSeqNum != save_sn ||
                  pendingBorrow.saveRetired || !pendingBorrow.generation,
@@ -1583,7 +1584,7 @@ Rename::retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr)
     auto &candidate = saveCandidate(reg);
     assert(candidate.held && candidate.phys == pendingBorrow.phys &&
            candidate.generation == pendingBorrow.generation);
-    restoreState[tid].moveToContextSlot(reg, pendingBorrow.phys, slot_addr);
+    restoreState[tid].moveToContextSlot(reg, pendingBorrow.phys);
     pendingBorrow.phys->setReclaimBlocked(false);
     candidate.phys = nullptr;
     candidate.held = false;
@@ -1593,7 +1594,8 @@ Rename::retireDasicsSave(ThreadID tid, InstSeqNum save_sn, Addr slot_addr)
             "phys=%u gen=%llu addr=%#x\n",
             UnifiedRenameMap::dasicsTraceBank(reg), tid, save_sn,
             pendingBorrow.borrowerSeqNum, reg.index(),
-            pendingBorrow.phys->index(), pendingBorrow.generation, slot_addr);
+            pendingBorrow.phys->index(), pendingBorrow.generation,
+            cpu->dasicsContextSlotAddr(tid, reg));
     if (!pendingBorrow.borrowerSeqNum) {
         // A squash kept SAVE but discarded its reserved destination.
         freeingInProgress[tid].push_back(pendingBorrow.phys);
@@ -1819,15 +1821,14 @@ Rename::applyRegRequest(const DynInstPtr &inst, ThreadID tid,
             continue;
         }
         PhysRegIdPtr phys_reg = map.savedMapping(arch_reg);
-        const Addr slot_addr = map.savedSlotAddr(arch_reg);
         historyBuffer[tid].emplace_front(kind, inst->seqNum, arch_reg,
                                          phys_reg, phys_reg, unreadable);
         if (protect) {
-            state.save(arch_reg, phys_reg, unreadable, slot_addr);
+            state.save(arch_reg, phys_reg, unreadable);
         }
         if (!unreadable) {
             map.setRegUnreadable(arch_reg, true);
-            inst->addRegMappingUpdate(arch_reg, phys_reg, true, slot_addr);
+            inst->addRegMappingUpdate(arch_reg, phys_reg, true);
         }
     }
     return NoFault;
@@ -1843,23 +1844,21 @@ Rename::restoreProtectedRegs(const DynInstPtr &inst, ThreadID tid)
                        bool saved_unreadable) {
         const RegId arch_reg = (*classes.at(cls))[index];
         const auto previous = map.savedMapping(arch_reg);
-        const Addr slot_addr = saved ? 0 : state.savedSlotAddr(arch_reg);
         // The caller's saved view may itself be a logical zero.
         historyBuffer[tid].emplace_front(RenameKind::Leave, inst->seqNum,
                                          arch_reg, saved, previous,
                                          map.isRegUnreadable(arch_reg));
-        historyBuffer[tid].front().prevSlotAddr = map.savedSlotAddr(arch_reg);
-        inst->addRegMappingUpdate(arch_reg, saved, saved_unreadable,
-                                  slot_addr);
+        inst->addRegMappingUpdate(arch_reg, saved, saved_unreadable);
 
-        map.setSavedMapping(arch_reg, saved, slot_addr);
+        map.setSavedMapping(arch_reg, saved);
         map.setRegUnreadable(arch_reg, saved_unreadable);
         if (!saved) {
             DPRINTF(O3RegPressure,
                     "%s leave-slot tid=%u sn=%llu arch=%u old=%d addr=%#x\n",
                     UnifiedRenameMap::dasicsTraceBank(arch_reg), tid,
                     inst->seqNum, arch_reg.index(),
-                    previous ? int(previous->index()) : -1, slot_addr);
+                    previous ? int(previous->index()) : -1,
+                    cpu->dasicsContextSlotAddr(tid, arch_reg));
         }
     };
     state.consumeAll(restore);
@@ -1970,7 +1969,6 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         flat_dest_regid.setNumPinnedWrites(dest_reg.getNumPinnedWrites());
 
 #if USE_DASICS
-        const auto prev_slot_addr = map->savedSlotAddr(flat_dest_regid);
         const bool borrowed = inst->isDasicsSaveBorrower;
         const auto rename_result =
             borrowed ? map->borrowReg(flat_dest_regid, pendingBorrow.phys)
@@ -1994,7 +1992,6 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         historyBuffer[tid].emplace_front(inst->seqNum, flat_dest_regid,
                                          rename_result);
 #if USE_DASICS
-        historyBuffer[tid].front().prevSlotAddr = prev_slot_addr;
         if (borrowed) {
             historyBuffer[tid].front().renameKind = RenameKind::Borrow;
             DPRINTF(
@@ -2016,7 +2013,8 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
                     "%s slot-write tid=%u sn=%llu arch=%u new=%u addr=%#x\n",
                     UnifiedRenameMap::dasicsTraceBank(flat_dest_regid), tid,
                     inst->seqNum, flat_dest_regid.index(),
-                    rename_result.newPhysReg->index(), prev_slot_addr);
+                    rename_result.newPhysReg->index(),
+                    cpu->dasicsContextSlotAddr(tid, flat_dest_regid));
         }
 #endif
 

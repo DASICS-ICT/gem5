@@ -160,6 +160,13 @@ LibCfg 和 JumpCfg，并对五个数据页使用同一偏移的不同标记检�
 make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=gpr GPR_INDEX=5
 ```
 
+连续调用回归检查 A 在两次调用之间未访问 `s0` 时，第二次 `LEAVE` 后的首次读取
+仍从第一轮的固定槽恢复。两次调用合计应只有一条 SAVE 和一条恢复 LOAD。
+
+```bash
+make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=sequential-calls
+```
+
 浮点短测使用 48 个浮点物理寄存器，位于 `PROREG.F.C` 掩码高半部的第
 `FPR_INDEX` 位选择 `f0–f31`。以下命令分别检查单源原始位和三源 FMA。
 
@@ -199,7 +206,9 @@ A 栈及保存区不授予 B。输出页包含测试观察区和计算结果，�
 返回门的第一条指令读取 ContextBase，随后才访问保存帧，不依赖 B 返回时的 `sp/gp/tp`。
 返回时以掩码 `0x888` 清除上述三个 LibBound 的 `valid` 位，`LibCfg` 变为 `0x332`，
 六个边界地址保留。随后恢复 A 的上下文和 `fcsr`，保留 `a0/fa0` 返回值。
-调用期间 ContextBase 保持不变。
+同一线程上下文的连续调用共用一个固定帧。若 A 在 `LEAVE` 后还没有读取或覆盖
+已写入帧的寄存器，下一次受保护调用可继续使用这份备份。软件须保持
+`DASICS_CONTEXT_BASE` 和该槽的内容有效，直至寄存器恢复或被覆盖。
 
 ## 用例与检查
 

@@ -371,6 +371,8 @@ class CPU : public BaseCPU
     ListIt addInst(const DynInstPtr &inst);
 
 #if USE_DASICS
+    /** Virtual address of a scalar register in this thread's fixed frame. */
+    Addr dasicsContextSlotAddr(ThreadID tid, const RegId &arch_reg) const;
     /** Insert a SAVE immediately before its borrower in global age order. */
     DynInstPtr makeDasicsSave(const DynInstPtr &borrower,
                               const RegId &arch_reg, PhysRegIdPtr old_phys);
