@@ -1,0 +1,15 @@
+{
+    "saved_reg": "x20",
+    "saved_slot": "0xa2098",
+    "save_sn": 3786688207,
+    "save_tick": 154125346500,
+    "call_pc": "0x1ab70",
+    "call_word": "0x80000ef",
+    "gate_entry": "0x1abf0",
+    "first_caller_pc": "0x1ab74",
+    "first_caller_word": "0x00241a13",
+    "disassembly": "slli x20,x8,2",
+    "restored_argument_reg": "x8",
+    "restore_sn": 7133197171,
+    "restore_tick": 315082117000
+}

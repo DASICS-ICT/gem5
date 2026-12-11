@@ -1,0 +1,15 @@
+{
+    "status": "PASS",
+    "case_counts": {
+        "concurrent/delay": 77,
+        "concurrent/budget": 30,
+        "concurrent/adaptive": 27,
+        "pinned/delay": 4,
+        "pinned/budget": 2,
+        "pinned/adaptive": 1
+    },
+    "focused_simulations": 8,
+    "quota_unit_pass": true,
+    "fixed_wait_rows": 77,
+    "production_binary_changed_by_measurement": false
+}

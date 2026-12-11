@@ -1,0 +1,215 @@
+--- a/src/cpu/o3/dyn_inst.hh
++++ b/src/cpu/o3/dyn_inst.hh
+@@ -165,11 +165,7 @@
+
+     // An owner's SAVE identity survives the issue permission it grants.
+     InstSeqNum dasicsBorrowSave = 0;
+-    bool
+-    isDasicsSaveBorrower() const
+-    {
+-        return dasicsBorrowSave != 0;
+-    }
++    bool isDasicsSaveBorrower() const { return dasicsBorrowSave != 0; }
+     bool waitingForDasicsSave = false;
+     // On a generated prefix, identifies the fetched instruction it serves.
+     InstSeqNum dasicsPrefixOwner = 0;
+--- a/src/cpu/o3/inst_queue.cc
++++ b/src/cpu/o3/inst_queue.cc
+@@ -798,7 +798,8 @@
+         auto &deps = dasicsSaveDeps[new_inst->threadNumber];
+         const auto pos = deps.find(new_inst->dasicsBorrowSave);
+         panic_if(pos == deps.end() || pos->second.owner != new_inst->seqNum ||
+-                     pos->second.borrower || !new_inst->waitingForDasicsSave,
++                     pos->second.borrower ||
++                     !new_inst->waitingForDasicsSave,
+                  "Unexpected DASICS SAVE borrower %llu", new_inst->seqNum);
+         pos->second.borrower = new_inst;
+         DPRINTF(
+--- a/src/cpu/o3/rename.cc
++++ b/src/cpu/o3/rename.cc
+@@ -40,6 +40,9 @@
+  */
+
+ #include "cpu/o3/rename.hh"
++#if USE_DASICS
++#include "cpu/o3/measure_policy.hh"
++#endif
+
+ #include <algorithm>
+ #include <list>
+@@ -98,6 +101,7 @@
+       stats(_cpu)
+ {
+ #if USE_DASICS
++    loanBudgetLog();
+     fatal_if(dasicsSaveProbe && numThreads != 1,
+              "The DASICS SAVE probe requires a single hardware thread");
+     fatal_if(numBorrowCandidates > UnifiedRenameMap::NumDasicsIntSaveRegs,
+@@ -505,6 +509,8 @@
+             auto &borrow = it->second;
+             if (it->first > squash_seq_num) {
+                 assert(!borrow.saveRetired);
++        if (borrow.archReg.is(IntRegClass))
++            loan_measurement::finish(tid, borrow.generation, it->first, false, 0);
+                 DPRINTF(O3RegPressure,
+                         "%s save-cancel tid=%u sn=%llu owner=%llu phys=%u "
+                         "gen=%llu boundary=%llu\n",
+@@ -921,7 +927,8 @@
+             const auto source = dasicsBorrowSource(inst, tid);
+             const auto &policy = regLoanPolicies[tid].current;
+             const uint8_t mode =
+-                source && policy ? policy->forBank(source->classValue()) : 0;
++                source ? loan_measurement::mode(source->is(IntRegClass),
++                    policy ? policy->forBank(source->classValue()) : 0) : 0;
+             if (source && mode == StaticInst::RegLoanPolicy::Off) {
+                 // Keep the candidate held and use the normal PRF stall below.
+                 DPRINTF(O3RegPressure,
+@@ -933,6 +940,11 @@
+                         saveCandidate(*source).generation,
+                         renameMap[tid]->numFreeEntries(source->classValue()),
+                         calcFreeSQEntries(tid));
++            } else if (source && source->is(IntRegClass) &&
++                       loan_measurement::denied(tid, saveCandidate(*source).generation,
++                           {inst->seqNum, inst->pcState().instAddr(), source->index(),
++                            saveCandidate(*source).phys->index()}, calcFreeSQEntries(tid) > 0)) {
++                // Keep this owner on the ordinary allocation path.
+             } else if (source) {
+                 insts_to_rename.push_front(inst);
+                 if (calcFreeSQEntries(tid) <= 0) {
+@@ -961,6 +973,10 @@
+                         candidate.phys->index(), candidate.generation,
+                         inst->numDestRegs(source->classValue()),
+                         renameMap[tid]->numFreeEntries(source->classValue()));
++                if (source->is(IntRegClass))
++                    loan_measurement::reserve(tid, candidate.generation, save->seqNum,
++                        {inst->seqNum, inst->pcState().instAddr(), source->index(),
++                         candidate.phys->index()});
+                 sendToIEW(save, tid);
+                 ++renamed_insts;
+                 // Only SAVE consumed an output credit. The same owner remains
+@@ -1657,7 +1673,10 @@
+                  save_sn);
+         assert(candidate.held && candidate.phys == borrow.phys &&
+                candidate.generation == borrow.generation);
+-        restoreState[tid].moveToContextSlot(reg, borrow.phys);
++        if (reg.is(IntRegClass))
++        loan_measurement::finish(tid, borrow.generation, save_sn, true,
++                                cpu->dasicsContextSlotAddr(tid, reg));
++    restoreState[tid].moveToContextSlot(reg, borrow.phys);
+         borrow.phys->setReclaimBlocked(false);
+         candidate.phys = nullptr;
+         candidate.held = false;
+--- /dev/null
++++ b/src/cpu/o3/measure_policy.hh
+@@ -0,0 +1,111 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#ifndef __CPU_O3_CONCURRENT_LOAN_MEASUREMENT_HH__
++#define __CPU_O3_CONCURRENT_LOAN_MEASUREMENT_HH__
++
++#include <cstdlib>
++#include <map>
++#include <utility>
++
++#include "base/logging.hh"
++#include "cpu/o3/budget_log.hh"
++
++namespace gem5::o3::loan_measurement
++{
++
++// Each SE run owns one O3 CPU and one hardware thread. Quota identities
++// outlive detached owners and only terminal SAVE feedback releases a hold.
++struct Reservation
++{
++    uint64_t owner;
++    uint64_t pc;
++    unsigned arch;
++    unsigned phys;
++};
++
++struct Quota
++{
++    unsigned charged = 0;
++    bool denied = false;
++    std::map<uint64_t, Reservation> reserved;
++};
++
++inline int
++number(const char *name, int maximum)
++{
++    const char *value = std::getenv(name);
++    if (!value)
++        return -1;
++    char *end;
++    long n = std::strtol(value, &end, 10);
++    fatal_if(end == value || *end || n < -1 || n > maximum,
++             "Invalid measurement setting %s", name);
++    return int(n);
++}
++
++inline int
++limit()
++{
++    static const int value = number("DASICS_BUDGET", 31);
++    return value;
++}
++
++inline uint8_t
++mode(bool integer, uint8_t guest)
++{
++    static const int legacy = number("SWEEP_LEGACY_MODE", 14);
++    // The archived delay model applied a fixed delay to both banks. Its
++    // adaptive model trained the integer bank and let FP borrow immediately.
++    if (legacy < 0)
++        return guest;
++    return legacy == 14 && !integer ? 0 : legacy;
++}
++
++inline Quota &
++quota(unsigned tid, uint64_t generation)
++{
++    static std::map<std::pair<unsigned, uint64_t>, Quota> groups;
++    panic_if(tid != 0 || !generation, "Invalid measurement generation");
++    return groups[{tid, generation}];
++}
++
++inline bool
++denied(unsigned tid, uint64_t gen, Reservation r, bool has_sq)
++{
++    auto &q = quota(tid, gen);
++    if (limit() < 0 || q.charged + q.reserved.size() < unsigned(limit()))
++        return false;
++    if (!q.denied && has_sq) {
++        recordLoanBudget("blocked", tid, gen, 0, r.owner, r.pc, r.arch,
++                         r.phys, q.charged, limit());
++        q.denied = true;
++    }
++    return true;
++}
++
++inline void
++reserve(unsigned tid, uint64_t gen, uint64_t sn, Reservation r)
++{
++    auto &q = quota(tid, gen);
++    panic_if((limit() >= 0 &&
++              q.charged + q.reserved.size() >= unsigned(limit())) ||
++             !q.reserved.emplace(sn, r).second, "Invalid SAVE reservation");
++    recordLoanBudget("reserve", tid, gen, sn, r.owner, r.pc, r.arch,
++                     r.phys, q.charged, limit());
++}
++
++inline void
++finish(unsigned tid, uint64_t gen, uint64_t sn, bool committed, uint64_t slot)
++{
++    auto &q = quota(tid, gen);
++    auto it = q.reserved.find(sn);
++    panic_if(it == q.reserved.end(), "Unexpected terminal SAVE feedback");
++    const auto r = it->second;
++    q.reserved.erase(it);
++    q.charged += committed;
++    panic_if(limit() >= 0 &&
++             q.charged + q.reserved.size() > unsigned(limit()), "Quota exceeded");
++    recordLoanBudget(committed ? "charge" : "cancel", tid, gen, sn, r.owner,
++                     r.pc, r.arch, r.phys, q.charged, limit(), slot);
++}
++} // namespace gem5::o3::loan_measurement
++#endif

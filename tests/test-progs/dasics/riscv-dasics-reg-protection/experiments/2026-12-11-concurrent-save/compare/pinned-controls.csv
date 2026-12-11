@@ -1,0 +1,8 @@
+group,workload,policy,calls,roi,gate,saves,loads,old_roi,matches_archive
+adaptive,dist,adaptive,1,219498,196518,2,2,219498,True
+budget,byoudoin,k0,1,47945719,47921382,0,0,47945719,True
+budget,dist,unlimited,1,214413,193656,4,4,214413,True
+delay,dryer,sw,1,187223677,187195099,0,0,187223677,True
+delay,huff-program,off,256,23236999,23005733,0,0,23236999,True
+delay,program,0,1,83626815,83601676,8,8,83626815,True
+delay,program,sw,1,83466594,83440081,0,0,83466594,True

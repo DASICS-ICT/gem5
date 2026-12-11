@@ -1,0 +1,24 @@
+[
+    {
+        "scenario": "mixed",
+        "limit": 2,
+        "generations": 3,
+        "reserve": 6,
+        "cancel": 2,
+        "charged": 4,
+        "peak_pending": 2,
+        "peak_same_tick": 2,
+        "max_charged": 2
+    },
+    {
+        "scenario": "mixed",
+        "limit": 4,
+        "generations": 3,
+        "reserve": 12,
+        "cancel": 4,
+        "charged": 8,
+        "peak_pending": 4,
+        "peak_same_tick": 2,
+        "max_charged": 4
+    }
+]

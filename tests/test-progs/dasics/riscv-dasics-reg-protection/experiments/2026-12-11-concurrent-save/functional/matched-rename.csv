@@ -1,0 +1,3 @@
+model,retired_guest_ordinal,pc,sn,first_shortage_cycle,rename_cycle,rename_wait,save_retire,borrow_issue,retire_cycle,observed_rename_block_messages,whole_cycles
+single,19237,0x80003374,81696,22447,22544,97,,,22554,572,23541
+concurrent,19237,0x80003374,81696,22447,22447,0,22554,22555,22558,0,23550

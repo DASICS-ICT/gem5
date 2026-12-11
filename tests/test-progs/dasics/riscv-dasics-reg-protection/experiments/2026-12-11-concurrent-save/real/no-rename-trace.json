@@ -1,0 +1,57 @@
+[
+    {
+        "version": "new",
+        "workload": "dist",
+        "mode": "immediate"
+    },
+    {
+        "version": "new",
+        "workload": "dryer",
+        "mode": "immediate"
+    },
+    {
+        "version": "new",
+        "workload": "joint",
+        "mode": "auto"
+    },
+    {
+        "version": "new",
+        "workload": "joint",
+        "mode": "immediate"
+    },
+    {
+        "version": "new",
+        "workload": "joint",
+        "mode": "per-function"
+    },
+    {
+        "version": "new",
+        "workload": "program",
+        "mode": "immediate"
+    },
+    {
+        "version": "old",
+        "workload": "dist",
+        "mode": "immediate"
+    },
+    {
+        "version": "old",
+        "workload": "joint",
+        "mode": "auto"
+    },
+    {
+        "version": "old",
+        "workload": "joint",
+        "mode": "immediate"
+    },
+    {
+        "version": "old",
+        "workload": "joint",
+        "mode": "per-function"
+    },
+    {
+        "version": "old",
+        "workload": "program",
+        "mode": "immediate"
+    }
+]

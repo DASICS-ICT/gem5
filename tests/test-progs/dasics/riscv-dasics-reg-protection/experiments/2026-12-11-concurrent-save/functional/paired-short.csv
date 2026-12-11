@@ -1,0 +1,5 @@
+case,single_cycles,concurrent_cycles,saved_cycles,single_save_retired,concurrent_save_retired,single_load_retired,concurrent_load_retired
+mix,21733,21732,1,4,19,4,19
+auto,21733,21732,1,4,19,4,19
+branch,21556,21540,16,2,12,2,12
+fault,21798,21753,45,5,17,5,17
