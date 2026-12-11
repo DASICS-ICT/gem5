@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstdio>
+#include <functional>
 #include <unordered_set>
 
 #include "cpu/o3/dyn_inst.hh"
@@ -63,7 +64,7 @@ retire(const DynInstPtr &inst)
     if (pc >= low && pc <= high && markers.count(pc)) {
         event(inst, "marker");
     }
-    if (inst->isDasicsSaveBorrower) {
+    if (std::invoke(&o3::DynInst::isDasicsSaveBorrower, *inst)) {
         const auto &reg = inst->flattenedDestIdx(0);
         event(inst, "borrower", 0, reg.is(IntRegClass) ? "G" : "F");
     }

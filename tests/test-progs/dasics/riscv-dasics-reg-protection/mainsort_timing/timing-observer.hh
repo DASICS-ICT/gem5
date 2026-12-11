@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
 #include <string>
@@ -196,7 +197,7 @@ rename(const DynInstPtr &inst)
         return;
     }
     const auto &w = it->second;
-    const bool borrowed = inst->isDasicsSaveBorrower;
+    const bool borrowed = std::invoke(&DynInst::isDasicsSaveBorrower, *inst);
     Tick free = w.free;
     if (!borrowed && free == 0) {
         free = curTick();
@@ -235,9 +236,10 @@ retire(const DynInstPtr &inst)
                 return curTick() > ref ? curTick() - ref <= 500000000
                                        : ref - curTick() <= 500000000;
             };
-            if (inst->isDasicsSaveBorrower ||
-                (!t.on &&
-                 std::any_of(it->second.begin(), it->second.end(), near))) {
+            const bool borrowed =
+                std::invoke(&DynInst::isDasicsSaveBorrower, *inst);
+            if (borrowed || (!t.on && std::any_of(it->second.begin(),
+                                                  it->second.end(), near))) {
                 if (inst->numDestRegs() != 1 || inst->firstIssue == MaxTick ||
                     inst->renameEndTick < 0) {
                     std::abort();
@@ -248,9 +250,8 @@ retire(const DynInstPtr &inst)
                     t.guest, occurrence, U(inst->seqNum), U(pc),
                     U(inst->fetchTick + inst->renameEndTick),
                     U(inst->firstIssue), U(curTick()),
-                    int(inst->renamedDestIdx(0)->index()),
-                    int(inst->isDasicsSaveBorrower), t.previousPC,
-                    t.previousTick);
+                    int(inst->renamedDestIdx(0)->index()), int(borrowed),
+                    t.previousPC, t.previousTick);
             }
         }
     }

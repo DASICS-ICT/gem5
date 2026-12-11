@@ -4,6 +4,7 @@
 #include <array>
 #include <cinttypes>
 #include <cstdio>
+#include <functional>
 #include <unordered_set>
 
 #include "base/debug.hh"
@@ -64,7 +65,7 @@ observe(const DynInstPtr &inst)
     if (pc >= firstMarker && pc <= lastMarker && markerPCs.count(pc)) {
         record(inst, stage, "marker");
     }
-    if (committed && inst->isDasicsSaveBorrower) {
+    if (committed && std::invoke(&o3::DynInst::isDasicsSaveBorrower, *inst)) {
         const auto &reg = inst->flattenedDestIdx(0);
         record(inst, stage, "borrower", 0, reg.is(IntRegClass) ? "G" : "F");
     }

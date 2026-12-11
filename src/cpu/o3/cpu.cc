@@ -1202,6 +1202,7 @@ CPU::makeDasicsSave(const DynInstPtr &borrower, const RegId &arch_reg,
     assert(!borrower->hasDasicsPrefix());
     DynInstPtr save =
         makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst(arch_reg), 1);
+    borrower->dasicsBorrowSave = save->seqNum;
     save->setDasicsSave();
     save->renamedSrcIdx(0, old_phys);
     return save;

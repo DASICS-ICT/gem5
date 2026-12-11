@@ -23,7 +23,7 @@ def check_saves(events):
         )
     )
     require(len(requests) == 2, "Expected two SAVE requests")
-    previous = None
+    previous_borrower = None
     generation = requests[0][5]
     for index, request in enumerate(requests):
         arch = 8 + index
@@ -60,9 +60,9 @@ def check_saves(events):
         ordered(protected, held, request, store, saved)
         ordered(saved, backed, handoff, commit)
         ordered(saved, permit, issue, borrower)
-        if previous:
-            ordered(previous, request)
-        previous = borrower
+        if previous_borrower:
+            ordered(previous_borrower, borrower)
+        previous_borrower = borrower
     require(events.text.count("PRF save-retire ") == 2, "Extra SAVE committed")
     return requests[0]
 

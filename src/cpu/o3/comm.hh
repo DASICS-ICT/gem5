@@ -202,8 +202,8 @@ struct TimeStruct
         /// retired or squashed sequence number.
         InstSeqNum doneSeqNum = 0; // *F, I
 #if USE_DASICS
-        // Only a successfully retired SAVE can release its held register.
-        InstSeqNum dasicsSaveRetired = 0;
+        // Successful SAVE retirements in ROB order for this thread and cycle.
+        std::vector<InstSeqNum> dasicsRetiredSaves; // *R, I
 #endif
 
         /// Tell Rename how many free entries it has in the ROB

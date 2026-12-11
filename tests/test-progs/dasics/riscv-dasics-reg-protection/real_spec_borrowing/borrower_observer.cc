@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include <cinttypes>
 #include <cstdio>
+#include <functional>
 
 #include "cpu/o3/dyn_inst.hh"
 #include "sim/cur_tick.hh"
@@ -16,7 +17,7 @@ FILE *borrowerOutput = nullptr;
 void
 recordBorrower(const o3::DynInstPtr &inst)
 {
-    if (!inst->isDasicsSaveBorrower) {
+    if (!std::invoke(&o3::DynInst::isDasicsSaveBorrower, *inst)) {
         return;
     }
     const auto &reg = inst->flattenedDestIdx(0);

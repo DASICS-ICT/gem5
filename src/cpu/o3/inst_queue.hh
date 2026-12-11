@@ -433,16 +433,16 @@ class InstructionQueue
     std::list<DynInstPtr> instList[MaxThreads];
 
 #if USE_DASICS
-    // SAVE retirement and borrower dispatch may reach the IQ in either
-    // order. Remember both identities until the owner issues or is squashed.
+    // A SAVE may retire before its borrower reaches the IQ. Keep both
+    // identities until both events occur or the owner is squashed.
     struct DasicsSaveDependency
     {
-        InstSeqNum save = 0;
-        InstSeqNum owner = 0;
+        InstSeqNum owner;
         DynInstPtr borrower;
         bool retired = false;
     };
-    DasicsSaveDependency dasicsSave[MaxThreads];
+    // Keyed by the prefix's sequence number, in the same order as its owner.
+    std::map<InstSeqNum, DasicsSaveDependency> dasicsSaveDeps[MaxThreads];
 #endif
 
     /** List of instructions that are ready to be executed. */

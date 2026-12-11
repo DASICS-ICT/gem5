@@ -766,7 +766,8 @@ void
 IEW::checkSignalsAndUpdate(ThreadID tid)
 {
 #if USE_DASICS
-    if (const auto save_sn = fromCommit->commitInfo[tid].dasicsSaveRetired) {
+    const auto &retired_saves = fromCommit->commitInfo[tid].dasicsRetiredSaves;
+    for (const auto save_sn : retired_saves) {
         instQueue.retireDasicsSave(tid, save_sn);
     }
 #endif

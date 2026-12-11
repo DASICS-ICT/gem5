@@ -41,6 +41,7 @@
 
 #include "cpu/o3/inst_queue.hh"
 
+#include <iterator>
 #include <vector>
 
 #include "arch/generic/isa.hh"
@@ -519,7 +520,7 @@ InstructionQueue::resetState()
     for (ThreadID tid = 0; tid < MaxThreads; tid++) {
         instList[tid].clear();
 #if USE_DASICS
-        dasicsSave[tid] = {};
+        dasicsSaveDeps[tid].clear();
 #endif
     }
 
@@ -586,7 +587,7 @@ InstructionQueue::isDrained() const
     for (ThreadID tid = 0; tid < numThreads; ++tid) {
         drained = drained && memDepUnit[tid].isDrained();
 #if USE_DASICS
-        drained = drained && !dasicsSave[tid].owner;
+        drained = drained && dasicsSaveDeps[tid].empty();
 #endif
     }
 
@@ -598,8 +599,12 @@ InstructionQueue::drainSanityCheck() const
 {
     assert(dependGraph.empty());
     assert(instsToExecute.empty());
-    for (ThreadID tid = 0; tid < numThreads; ++tid)
+    for (ThreadID tid = 0; tid < numThreads; ++tid) {
         memDepUnit[tid].drainSanityCheck();
+#if USE_DASICS
+        assert(dasicsSaveDeps[tid].empty());
+#endif
+    }
 }
 
 void
@@ -785,16 +790,17 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
 
 #if USE_DASICS
     if (new_inst->isDasicsSave()) {
-        auto &dep = dasicsSave[new_inst->threadNumber];
-        panic_if(dep.owner, "DASICS SAVE overlaps owner %llu", dep.owner);
-        dep.save = new_inst->seqNum;
-        dep.owner = new_inst->dasicsPrefixOwner;
-    } else if (new_inst->isDasicsSaveBorrower) {
-        auto &dep = dasicsSave[new_inst->threadNumber];
-        panic_if(dep.owner != new_inst->seqNum || dep.borrower ||
-                     !new_inst->waitingForDasicsSave,
+        auto &deps = dasicsSaveDeps[new_inst->threadNumber];
+        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner, nullptr};
+        const bool inserted = deps.emplace(new_inst->seqNum, dep).second;
+        panic_if(!inserted, "Duplicate DASICS SAVE %llu", new_inst->seqNum);
+    } else if (new_inst->isDasicsSaveBorrower()) {
+        auto &deps = dasicsSaveDeps[new_inst->threadNumber];
+        const auto pos = deps.find(new_inst->dasicsBorrowSave);
+        panic_if(pos == deps.end() || pos->second.owner != new_inst->seqNum ||
+                     pos->second.borrower || !new_inst->waitingForDasicsSave,
                  "Unexpected DASICS SAVE borrower %llu", new_inst->seqNum);
-        dep.borrower = new_inst;
+        pos->second.borrower = new_inst;
         DPRINTF(
             O3RegPressure,
             "%s borrow-wait tid=%u owner=%llu "
@@ -1097,7 +1103,7 @@ InstructionQueue::scheduleReadyInsts()
 
             issuing_inst->setIssued();
 #if USE_DASICS
-            if (issuing_inst->isDasicsSaveBorrower) {
+            if (issuing_inst->isDasicsSaveBorrower()) {
                 assert(!issuing_inst->waitingForDasicsSave);
                 DPRINTF(O3RegPressure,
                         "%s borrow-issue tid=%u owner=%llu phys=%u\n",
@@ -1445,8 +1451,14 @@ InstructionQueue::squash(ThreadID tid)
 
     doSquash(tid);
 #if USE_DASICS
-    if (dasicsSave[tid].owner > squashedSeqNum[tid]) {
-        dasicsSave[tid] = {};
+    auto &deps = dasicsSaveDeps[tid];
+    while (!deps.empty()) {
+        const auto youngest = std::prev(deps.end());
+        if (youngest->second.owner <= squashedSeqNum[tid]) {
+            break;
+        }
+        // The boundary can retain SAVE while discarding its borrower.
+        deps.erase(youngest);
     }
 #endif
 
@@ -1591,9 +1603,9 @@ InstructionQueue::doSquash(ThreadID tid)
 #if USE_DASICS
             // Until SAVE retires, the protected mapping still owns the
             // old, ready value. After retirement P is an ordinary dest.
-            const auto &dep = dasicsSave[tid];
-            if (squashed_inst->isDasicsSaveBorrower &&
-                dep.owner == squashed_inst->seqNum && !dep.retired) {
+            const auto save = squashed_inst->dasicsBorrowSave;
+            if (squashed_inst->waitingForDasicsSave &&
+                !dasicsSaveDeps[tid].at(save).retired) {
                 regScoreboard[dest_reg->flatIndex()] = true;
             }
 #endif
@@ -1696,16 +1708,18 @@ InstructionQueue::addToProducers(const DynInstPtr &new_inst)
 void
 InstructionQueue::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
 {
-    auto &dep = dasicsSave[tid];
-    if (dep.save != save_sn) {
+    auto &deps = dasicsSaveDeps[tid];
+    const auto pos = deps.find(save_sn);
+    if (pos == deps.end()) {
         return; // A squash discarded the borrower but preserved SAVE.
     }
 
+    auto &dep = pos->second;
     assert(!dep.retired);
     dep.retired = true;
     const auto &commit = fromCommit->commitInfo[tid];
     if (dep.borrower && !(commit.squash && dep.owner > commit.doneSeqNum)) {
-        // addIfReady consumes the dependency and clears its pointer.
+        // addIfReady erases the dependency when it releases the borrower.
         DynInstPtr borrower = dep.borrower;
         addIfReady(borrower);
     }
@@ -1717,19 +1731,25 @@ InstructionQueue::addIfReady(const DynInstPtr &inst)
 {
 #if USE_DASICS
     if (inst->waitingForDasicsSave) {
-        auto &dep = dasicsSave[inst->threadNumber];
-        if (inst->isSquashed() || !dep.retired || dep.owner != inst->seqNum) {
+        if (inst->isSquashed()) {
             return;
         }
-        assert(dep.borrower == inst);
+
+        auto &deps = dasicsSaveDeps[inst->threadNumber];
+        const auto pos = deps.find(inst->dasicsBorrowSave);
+        assert(pos != deps.end() && pos->second.borrower == inst);
+        if (!pos->second.retired) {
+            return;
+        }
 
         DPRINTF(O3RegPressure,
                 "%s borrow-release tid=%u save=%llu owner=%llu "
                 "operands_ready=%u\n",
                 UnifiedRenameMap::dasicsTraceBank(inst->flattenedDestIdx(0)),
-                inst->threadNumber, dep.save, dep.owner, inst->readyToIssue());
+                inst->threadNumber, pos->first, inst->seqNum,
+                inst->readyToIssue());
         inst->waitingForDasicsSave = false;
-        dep = {};
+        deps.erase(pos);
     }
 #endif
     // If the instruction now has all of its source registers

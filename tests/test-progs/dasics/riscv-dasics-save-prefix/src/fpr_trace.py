@@ -33,7 +33,7 @@ def check_spills(events, slots):
         "Borrower pressure window outside B",
     )
     saved = {}
-    pairs = []
+    previous_borrower = None
     requests = list(
         re.finditer(
             r"(PRF|FPR) save-inject tid=0 sn=(\d+) owner=(\d+) pc=(0x[\da-f]+) "
@@ -98,8 +98,8 @@ def check_spills(events, slots):
             freed,
         )
         ordered(retirement, permit, issue, borrower, leave)
-        if pairs:
-            ordered(pairs[-1], req)
-        pairs.append(borrower)
+        if previous_borrower:
+            ordered(previous_borrower, borrower)
+        previous_borrower = borrower
         saved[key] = Saved(int(sn), int(owner), arch, int(phys), int(gen))
     return saved

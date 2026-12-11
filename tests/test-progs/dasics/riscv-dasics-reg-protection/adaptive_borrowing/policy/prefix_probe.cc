@@ -2,6 +2,7 @@
 
 #include <cinttypes>
 #include <cstdio>
+#include <functional>
 
 #include "cpu/o3/dyn_inst.hh"
 #include "sim/cur_tick.hh"
@@ -21,7 +22,7 @@ template <bool retired>
 void
 record(const DynInstPtr &inst)
 {
-    if (retired && inst->isDasicsSaveBorrower) {
+    if (retired && std::invoke(&o3::DynInst::isDasicsSaveBorrower, *inst)) {
         const auto &reg = inst->flattenedDestIdx(0);
         constexpr char format[] =
             "%" PRIu64 ",%" PRIu64 ",%#" PRIx64 ",%s,%d\n";

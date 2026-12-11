@@ -6,6 +6,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <sstream>
 #include <string>
 
@@ -145,7 +146,7 @@ class SingleBorrowProbe
         }
         emit("rename", w->sn, w->dest, w->source, w->phys,
              inst->renamedDestIdx(0)->index(), freeBefore,
-             int(inst->isDasicsSaveBorrower), 0, 0);
+             int(std::invoke(&DynInst::isDasicsSaveBorrower, *inst)), 0, 0);
     }
 
     void
@@ -181,7 +182,8 @@ class SingleBorrowProbe
         emit(targeted ? "retire" : "refetch_retire", inst->seqNum,
              inst->flattenedDestIdx(0).index(), targeted ? w->source : -1,
              targeted ? w->phys : -1, inst->renamedDestIdx(0)->index(), -1,
-             int(inst->isDasicsSaveBorrower), inst->firstIssue, ordinal);
+             int(std::invoke(&DynInst::isDasicsSaveBorrower, *inst)),
+             inst->firstIssue, ordinal);
         if (targeted) {
             w->terminal = true;
         }

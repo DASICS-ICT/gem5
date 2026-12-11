@@ -46,8 +46,10 @@
 #include <bitset>
 #include <cstdint>
 #include <list>
+#include <map>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/bitfield.hh"
 #include "base/sat_counter.hh"
@@ -388,6 +390,8 @@ class Rename
         RenameKind renameKind;
         /** Whether the old RAT entry supplied zero for source reads. */
         bool prevUnreadable : 1;
+        /** Matching reservation when this entry renamed a borrowed PR. */
+        InstSeqNum borrowSave = 0;
 #endif
     };
 
@@ -426,9 +430,9 @@ class Rename
             RegClassType bank;
             Cycles decisionCycle;
         };
-        // Waiting stops Rename; immediate borrowing occupies pendingBorrow.
-        // Each thread can start at most one observation per cycle.
-        std::optional<Sample> pendingSample;
+        // Each eligible AUTO owner observes its bank on the next tick.
+        // Several immediate loans can start observations in the same cycle.
+        std::vector<Sample> pendingSamples;
     };
     RegLoanPolicyState regLoanPolicies[MaxThreads];
 
@@ -577,17 +581,31 @@ class Rename
         return candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
     }
 
-    // One SAVE reserves a physical register for one borrower at a time.
-    // A squash can discard the borrower while the older SAVE survives.
+    // Each SAVE reserves one distinct physical register. Keep its generation
+    // and source independent of any later change to a candidate mapping.
     struct PendingBorrow
     {
         RegId archReg;
-        PhysRegIdPtr phys = nullptr;
-        InstSeqNum generation = 0;
-        InstSeqNum saveSeqNum = 0;
-        InstSeqNum borrowerSeqNum = 0; // Cleared if only SAVE survives.
+        PhysRegIdPtr phys;
+        InstSeqNum generation;
+        InstSeqNum borrowerSeqNum; // Cleared if only SAVE survives.
         bool saveRetired = false;
-    } pendingBorrow;
+    };
+    using BorrowMap = std::map<InstSeqNum, PendingBorrow>;
+    struct BorrowBank
+    {
+        BorrowMap bySave;
+        // Indexed by the physical ID within this bank. A borrower can make
+        // its PR scoreboard-ready before its reservation is released.
+        std::vector<bool> reserved;
+        void reserve(InstSeqNum save_sn, const PendingBorrow &borrow);
+        BorrowMap::iterator release(BorrowMap::iterator it);
+    };
+    // The probe supports one hardware thread. GPR and FPR reservations have
+    // independent ownership even when their bank-local PR indices coincide.
+    static_assert(IntRegClass == 0 && FloatRegClass == 1);
+    std::array<BorrowBank, 2> borrowBanks;
+    const BorrowMap::value_type *oldestBorrow(bool unretired_only) const;
     const bool dasicsSaveProbe;
     const unsigned numBorrowCandidates;
 #endif

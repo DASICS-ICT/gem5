@@ -163,8 +163,13 @@ class DynInst : public ExecContext, public RefCounted
     // Retain it while translation or a retry reuses the same memory request.
     Fault memAccessFault = NoFault;
 
-    // Borrow identity survives the issue permission granted by SAVE.
-    bool isDasicsSaveBorrower = false;
+    // An owner's SAVE identity survives the issue permission it grants.
+    InstSeqNum dasicsBorrowSave = 0;
+    bool
+    isDasicsSaveBorrower() const
+    {
+        return dasicsBorrowSave != 0;
+    }
     bool waitingForDasicsSave = false;
     // On a generated prefix, identifies the fetched instruction it serves.
     InstSeqNum dasicsPrefixOwner = 0;

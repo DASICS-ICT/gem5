@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -56,7 +57,7 @@ observe(const DynInstPtr &inst)
             }
         }
     }
-    if (inst->isDasicsSaveBorrower) {
+    if (std::invoke(&o3::DynInst::isDasicsSaveBorrower, *inst)) {
         const auto &reg = inst->flattenedDestIdx(0);
         record(inst, "borrower", 0, reg.is(IntRegClass) ? "G" : "F",
                reg.index(), inst->renamedDestIdx(0)->index());

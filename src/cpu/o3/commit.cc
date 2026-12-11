@@ -1027,8 +1027,7 @@ Commit::commitInsts()
                     // store can drain independently through the ordinary SQ.
                     assert(head_inst->effAddrValid());
                     auto &feedback = toIEW->commitInfo[tid];
-                    assert(!feedback.dasicsSaveRetired);
-                    feedback.dasicsSaveRetired = head_inst->seqNum;
+                    feedback.dasicsRetiredSaves.push_back(head_inst->seqNum);
                     lastCommitedSeqNum[tid] = head_inst->seqNum;
                     DPRINTF(O3RegPressure,
                             "%s save-retire tid=%u sn=%llu owner=%llu\n",
