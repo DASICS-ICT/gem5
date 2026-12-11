@@ -103,6 +103,11 @@ Rename::Rename(CPU *_cpu, const BaseO3CPUParams &params)
     fatal_if(numBorrowCandidates > UnifiedRenameMap::NumDasicsIntSaveRegs,
              "DASICS supports at most %zu borrow candidates",
              size_t(UnifiedRenameMap::NumDasicsIntSaveRegs));
+    fatal_if(params.dasicsMaxPendingBorrows.size() != borrowBanks.size(),
+             "dasicsMaxPendingBorrows requires two limits (GPR, FPR)");
+    for (size_t i = 0; i < borrowBanks.size(); ++i) {
+        borrowBanks[i].limit = params.dasicsMaxPendingBorrows[i];
+    }
     if (dasicsSaveProbe) {
         borrowBanks[IntRegClass].reserved.resize(params.numPhysIntRegs);
         borrowBanks[FloatRegClass].reserved.resize(params.numPhysFloatRegs);
@@ -919,6 +924,8 @@ Rename::renameInsts(ThreadID tid)
             }
 #if USE_DASICS
             const auto source = dasicsBorrowSource(inst, tid);
+            const auto *bank =
+                source ? &borrowBanks[source->classValue()] : nullptr;
             const auto &policy = regLoanPolicies[tid].current;
             const uint8_t mode =
                 source && policy ? policy->forBank(source->classValue()) : 0;
@@ -933,6 +940,14 @@ Rename::renameInsts(ThreadID tid)
                         saveCandidate(*source).generation,
                         renameMap[tid]->numFreeEntries(source->classValue()),
                         calcFreeSQEntries(tid));
+            } else if (bank && bank->full()) {
+                DPRINTF(O3RegPressure,
+                        "%s loan-cap tid=%u sn=%llu pc=%#x pending=%u "
+                        "limit=%u\n",
+                        UnifiedRenameMap::dasicsTraceBank(*source), tid,
+                        inst->seqNum, inst->pcState().instAddr(),
+                        static_cast<unsigned>(bank->bySave.size()),
+                        bank->limit);
             } else if (source) {
                 insts_to_rename.push_front(inst);
                 if (calcFreeSQEntries(tid) <= 0) {
@@ -1609,6 +1624,7 @@ Rename::traceRegWait(const DynInstPtr &head, RegClassType bank,
 void
 Rename::BorrowBank::reserve(InstSeqNum save_sn, const PendingBorrow &borrow)
 {
+    assert(!full());
     const auto phys = borrow.phys->index();
     panic_if(reserved.at(phys), "DASICS register already reserved");
     const auto inserted = bySave.emplace(save_sn, borrow).second;

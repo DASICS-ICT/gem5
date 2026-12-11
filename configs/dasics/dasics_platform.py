@@ -77,6 +77,7 @@ from m5.objects import (
     VoltageDomain,
     WritePort,
 )
+from m5.params import Unsigned
 
 # These are explicit simulator assumptions, not measured RTL path delays.
 CPU_TIMING = {
@@ -496,9 +497,22 @@ def _print_config(profile):
     print(f"Beginning simulation: {profile['name']}", flush=True)
 
 
-def configure_cpu_caches(system, profile):
+def add_max_pending_borrows_argument(parser):
+    if "dasicsMaxPendingBorrows" in RiscvO3CPU._params:
+        parser.add_argument(
+            "--max-pending-borrows",
+            nargs=2,
+            type=Unsigned,
+            metavar=("G", "F"),
+            help="limit pending GPR and FPR borrows per thread (0 is unlimited)",
+        )
+
+
+def configure_cpu_caches(system, profile, *, max_pending_borrows=None):
     """Attach the reference O3 core and caches to an existing memory bus."""
     system.cpu = RiscvO3CPU(**CPU_TIMING, **CPU_POLICY, **profile["cpu"])
+    if max_pending_borrows is not None:
+        system.cpu.dasicsMaxPendingBorrows = max_pending_borrows
     system.cpu.dispatchWidth = profile["cpu"]["renameWidth"]
     system.cpu.fetchTargetWidth = profile["cpu"]["fetchBufferSize"]
     system.cpu.cacheLoadPorts = 2
@@ -567,6 +581,7 @@ def run_model(profile, *, argv=None):
     parser.add_argument(
         "--vlen", type=int, choices=(128, 256, 512, 1024), default=128
     )
+    add_max_pending_borrows_argument(parser)
     args = parser.parse_args(argv)
 
     system = RiscvSystem(mem_mode="timing", cache_line_size=64)
@@ -599,7 +614,11 @@ def run_model(profile, *, argv=None):
     system.iobridge.cpu_side_port = system.iobus.mem_side_ports
     system.iobridge.mem_side_port = system.membus.cpu_side_ports
 
-    configure_cpu_caches(system, profile)
+    configure_cpu_caches(
+        system,
+        profile,
+        max_pending_borrows=getattr(args, "max_pending_borrows", None),
+    )
     system.cpu.isa[0].vlen = args.vlen
     system.cpu.mmu.pma_checker = PMAChecker(
         uncacheable=[

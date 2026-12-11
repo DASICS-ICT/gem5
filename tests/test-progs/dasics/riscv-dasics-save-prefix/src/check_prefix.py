@@ -1365,7 +1365,7 @@ def check_frame(symbols, case, archived):
     # Archived guests packed the saved registers at +40. The shared frame
     # places x8 and x9 at +56 and +64 according to their architectural index.
     s0 = base + (40 if size == 256 else 56)
-    if case.startswith("fpr"):
+    if case == "concurrent" or case.startswith("fpr"):
         require(
             size == 512, "Floating-point spills require the shared RV64 frame"
         )
@@ -1397,6 +1397,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=(
+            "concurrent",
             "squash",
             "retire",
             "load",
@@ -1434,7 +1435,25 @@ def main():
     parser.add_argument("elf")
     parser.add_argument("--outdir", type=Path)
     parser.add_argument("--trace", type=Path, help="check an existing trace")
+    parser.add_argument(
+        "--limit-regression",
+        choices=("mix", "branch", "fault", "fault-pair4"),
+        help="require the directed witnesses for a concurrent matrix guest",
+    )
+    parser.add_argument(
+        "--max-pending-borrows",
+        nargs=2,
+        type=int,
+        metavar=("G", "F"),
+        help="limit pending GPR and FPR borrows per thread (0 is unlimited)",
+    )
     args = parser.parse_intermixed_args()
+    if args.limit_regression and args.case != "concurrent":
+        parser.error("--limit-regression requires --case concurrent")
+    if args.max_pending_borrows is not None and any(
+        n < 0 or n >= 2**32 for n in args.max_pending_borrows
+    ):
+        parser.error("--max-pending-borrows requires two unsigned integers")
     dual = args.case.startswith("dual-load-")
     fp = args.case.startswith("fpr")
     bounds = args.case.startswith("bounds") or args.case in ("gpr", "gpr-t0")
@@ -1475,6 +1494,13 @@ def main():
             flags += ",IEW"
         if bounds or dual or fp:
             flags += ",Faults"
+        config_args = (
+            ["--float-regs", "48"] if fp or args.case == "concurrent" else []
+        )
+        if args.max_pending_borrows is not None:
+            config_args.extend(
+                ["--max-pending-borrows", *map(str, args.max_pending_borrows)]
+            )
         result = subprocess.run(
             [
                 args.gem5,
@@ -1483,7 +1509,7 @@ def main():
                 f"--debug-flags={flags}",
                 f"--debug-file={trace.name}",
                 args.config,
-                *(["--float-regs", "48"] if fp else []),
+                *config_args,
                 args.elf,
             ],
             stdout=subprocess.PIPE,
@@ -1500,6 +1526,31 @@ def main():
             "because semi:ADP_Stopped_ApplicationExit." in result.stdout,
             "Guest did not reach its semihosting exit",
         )
+
+    if args.case == "concurrent":
+        from check_concurrent import check_concurrent
+
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(trace.parent / "config.ini")
+        value = config.get(
+            "system.cpu", "dasicsMaxPendingBorrows", fallback=None
+        )
+        # Older simulators and their traces predate this parameter.
+        require(
+            value is not None or args.max_pending_borrows is None,
+            "Missing dasicsMaxPendingBorrows in config.ini",
+        )
+        limits = list(map(int, value.split())) if value is not None else [0, 0]
+        if args.limit_regression or args.max_pending_borrows is not None:
+            expected = args.max_pending_borrows or [0, 0]
+            require(
+                value is not None and limits == expected,
+                f"Unexpected dasicsMaxPendingBorrows in config.ini: {limits}",
+            )
+        check_concurrent(
+            trace, symbols, limits, regression=args.limit_regression
+        )
+        return 0
 
     if dual:
         names = ["prefix_dual_read"]

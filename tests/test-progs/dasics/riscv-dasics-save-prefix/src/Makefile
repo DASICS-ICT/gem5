@@ -45,6 +45,8 @@ else ifneq ($(filter $(DUAL_LOAD_CASES),$(SAVE_CASE)),)
 PROGRAM := riscv-dasics-save-$(SAVE_CASE)
 else ifneq ($(filter $(FPR_COMBINATION_CASES),$(SAVE_CASE)),)
 PROGRAM := riscv-dasics-save-$(SAVE_CASE)
+else ifeq ($(SAVE_CASE),concurrent)
+PROGRAM := riscv-dasics-save-concurrent
 else ifeq ($(SAVE_CASE),fpr-save-squash)
 PROGRAM := riscv-dasics-save-fpr-save-squash
 else
@@ -96,6 +98,9 @@ ifneq ($(filter $(DUAL_LOAD_CASES),$(SAVE_CASE)),)
 CFLAGS += $(CPPFLAGS)
 $(OUT): riscv-dasics-save-dual-load.S $(COMMON)/dual-pressure.inc
 endif
+ifeq ($(SAVE_CASE),concurrent)
+CFLAGS += $(CPPFLAGS)
+endif
 ifeq ($(SAVE_CASE),fpr)
 CFLAGS += -DFPR_INDEX=$(FPR_INDEX)
 endif
@@ -121,6 +126,13 @@ $(OUT): ../../../../../include/gem5/asm/riscv/dasics_frame.h
 ifeq ($(CPU),v5_full)
 override GEM5_CONFIG := $(abspath config.py)
 GEM5_TEST_RUNNER := python3 -B "$(abspath check_prefix.py)" --case $(SAVE_CASE) "$(CROSS_COMPILE)nm"
+ifneq ($(origin MAX_PENDING_BORROWS),undefined)
+ifneq ($(words $(MAX_PENDING_BORROWS)),2)
+$(error MAX_PENDING_BORROWS requires two limits in GPR FPR order)
+endif
+GEM5_TEST_RUNNER += --max-pending-borrows "$(word 1,$(MAX_PENDING_BORROWS))" \
+    "$(word 2,$(MAX_PENDING_BORROWS))"
+endif
 else ifneq ($(SAVE_CASE),squash)
 ifneq ($(filter run,$(MAKECMDGOALS)),)
 $(error SAVE_CASE=$(SAVE_CASE) requires CPU=v5_full)

@@ -115,6 +115,11 @@ class BaseO3CPU(BaseCPU):
             2,
             "Eligible GPR count (0-31): s0, s1, then the remaining x1-x31 in order",
         )
+        dasicsMaxPendingBorrows = VectorParam.Unsigned(
+            [0, 0],
+            "Maximum active DASICS borrow reservations for GPRs and FPRs, "
+            "respectively (0 leaves that bank uncapped)",
+        )
 
     commitToIEWDelay = Param.Cycles(
         1, "Commit to Issue/Execute/Writeback delay"

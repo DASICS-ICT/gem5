@@ -147,6 +147,20 @@ LibCfg 和 JumpCfg，并对五个数据页使用同一偏移的不同标记检�
 可以借用同类受保护的物理号。整数压力配置的 `--borrow-candidates N` 按
 `s0`、`s1`、其余可写整数寄存器的架构编号排序。0、1、2 和 31 分别对应
 关闭整数借号、仅 `s0`、`s0/s1` 和全部可写 GPR。浮点候选为 `f0–f31`。
+整数池与浮点池分别预订物理号。同一池内多条 SAVE 可以同时在途，每个物理号
+在一次预订中只交给一个借用者。可用候选、Rename 带宽、ROB、IQ 和 SQ 容量
+共同限制并发度。借用指令在自己的 SAVE 成功退休且普通源操作数就绪后发射。
+LEAVE 等待本轮较老的 SAVE 退休，存储队列可继续排出已提交的写入。
+
+O3 参数 `dasicsMaxPendingBorrows = [G, F]` 分别限制整数池、浮点池的活动借号笔数。
+默认 `[0, 0]` 让两池都按可用资源借号，`[0, 2]` 只限制浮点池，`[1, 1]`
+允许整数和浮点各有一笔同时在途。每笔从 Rename 预订物理号开始计数，
+直到对应借用指令退休或冲刷清理完成。SAVE 退休时若借用指令仍在途，仍占一个名额。
+普通物理号始终优先分配。等待拍数 `x` 和单次调用累计借号预算 `K` 是独立的实验变量。
+直接运行 DASICS 裸机或 DASICS SE 配置时，可在 ELF 路径前传入
+`--max-pending-borrows G F`。生效值记录在 `config.ini` 的 `[system.cpu]`
+下，字段名为 `dasicsMaxPendingBorrows`。
+
 一条恢复 LOAD 对应一个不同的源寄存器，`x8` 与 `f8` 分别恢复；
 三个源均驻留内存的 FMA 会在客体前插入三条 LOAD。内部搬运使用 64 位原始值。
 切换到此 ABI 时须重编调用门及 ELF；
@@ -174,6 +188,19 @@ make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=sequential-
 make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=fpr FPR_INDEX=8
 make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=fpr-fma-free0
 ```
+
+同时耗尽两个物理寄存器池的回归使用一个阻塞退休的加载和相互独立的整数、浮点目的写。
+检查器按动态 SAVE 序号核对预订、放行和恢复，并检查同一池及跨池的 SAVE 在 ROB 内重叠。
+
+```bash
+make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=concurrent
+make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=concurrent MAX_PENDING_BORROWS="2 4"
+```
+
+分池限额的 19 个用例可用同一入口批量运行或从原始轨迹复核。另有定向用例检查
+SAVE 先于借用者派发而退休、部分冲刷和 AUTO 训练的边界。
+[限额矩阵](../riscv-dasics-save-prefix/regressions/README.md) ·
+[派发与冲刷回归](../riscv-dasics-save-prefix/regressions/edges/README.md)
 
 上述回归验证的是 Rename 能看到的指令源操作数。模拟器通过 `ThreadContext`
 隐式读取参数的路径（例如 semihosting、SE 系统调用）尚未接入按需恢复。

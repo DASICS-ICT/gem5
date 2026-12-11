@@ -33,6 +33,7 @@ from pathlib import Path
 from dasics_platform import (
     _print_config,
     _xbar,
+    add_max_pending_borrows_argument,
     configure_cpu_caches,
     configure_memory,
 )
@@ -96,6 +97,7 @@ def run_model(profile, *, dasics_init=False):
         help="count retirements at this ELF address",
     )
     if dasics_init:
+        add_max_pending_borrows_argument(parser)
         measurement = parser.add_mutually_exclusive_group()
         measurement.add_argument(
             "--stats-at-retire",
@@ -185,7 +187,11 @@ def run_model(profile, *, dasics_init=False):
         system.workload.dasics_init = True
     if work_roi:
         system.exit_on_work_items = True
-    configure_cpu_caches(system, profile)
+    configure_cpu_caches(
+        system,
+        profile,
+        max_pending_borrows=getattr(args, "max_pending_borrows", None),
+    )
     if cache_ticks:
         system.cpu.icache.trace_hit_ticks = cache_ticks
         system.cpu.dcache.trace_hit_ticks = cache_ticks

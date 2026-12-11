@@ -595,6 +595,13 @@ class Rename
     struct BorrowBank
     {
         BorrowMap bySave;
+        // A reservation lasts until its borrower retires or is cleaned up.
+        unsigned limit = 0;
+        bool
+        full() const
+        {
+            return limit && bySave.size() >= limit;
+        }
         // Indexed by the physical ID within this bank. A borrower can make
         // its PR scoreboard-ready before its reservation is released.
         std::vector<bool> reserved;
