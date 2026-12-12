@@ -2,7 +2,11 @@
 #include "runtime.inc"
 
 #ifndef RETAIN_DELAY
+#if !defined(AFTER_WRITE) && !defined(BEFORE_CAPTURE)
+#define RETAIN_DELAY 2
+#else
 #define RETAIN_DELAY 1
+#endif
 #endif
     .equ prefix_delay, RETAIN_DELAY
     .equ prefix_arch, 8
@@ -19,6 +23,13 @@
 
     .section .text.trusted,"ax",@progbits
 trusted_entry:
+    /* Fetch the recovery instructions before the timed branch redirect. */
+#if !defined(AFTER_WRITE) && !defined(BEFORE_CAPTURE)
+    j       .Lwarm_pressure
+#else
+    j       .Lwarm_recovery
+#endif
+.Linitialize:
     /* Warm only the ordinary stores' page. The frame's U translation stays
      * cold; its zero sentinel comes from the machine-mode BSS clear. */
     la      a5, prefix_before_address
@@ -42,6 +53,15 @@ gate_call:
 return_gate:
     /* Serialization commits B's overwrite and A's protected generation. */
     csrr    t0, CSR_DASICS_CONTEXT_BASE
+#if !defined(AFTER_WRITE) && !defined(BEFORE_CAPTURE)
+    /* This independent chain holds the ROB head and the borrower's operand
+     * while the branch resolves. The recovery LOAD can still execute. */
+    fmv.d   ft3, ft1
+    .rept 16
+    fmul.d  ft3, ft3, ft1
+    .endr
+    fcvt.l.d t4, ft3, rtz
+#endif
     .rept RETAIN_DELAY
     fdiv.d  ft0, ft0, ft1
     .endr
@@ -50,12 +70,35 @@ prefix_branch:
     bnez    t3, prefix_check_callee
 prefix_wrong_before:
     sd      a6, 0(a5)
+#ifdef BEFORE_CAPTURE
+    /* The wrong-path fence blocks issue of the younger allocated SAVE. */
+    fence   rw, rw
+#endif
 prefix_writes:
     .set n, 0
-    .rept 22
+#if !defined(AFTER_WRITE) && !defined(BEFORE_CAPTURE)
+    .rept 12
     addi    t2, zero, (0x300 + n)
     .set n, n + 1
     .endr
+    j       .Lcontinue
+.Lwarm_pressure:
+    j       .Lwarm_recovery
+.Lcontinue:
+    .rept 8
+#else
+    .rept 21
+#endif
+    addi    t2, zero, (0x300 + n)
+    .set n, n + 1
+    .endr
+prefix_expected_borrower:
+#if !defined(AFTER_WRITE) && !defined(BEFORE_CAPTURE)
+    addi    t2, t4, 0x314
+#else
+    addi    t2, zero, (0x300 + n)
+#endif
+    .set n, n + 1
     /* A destination-free store can enter behind the blocked borrower. */
 prefix_wrong_after:
     sd      a6, 8(a5)
@@ -65,6 +108,9 @@ prefix_wrong_after:
     .endr
 prefix_writes_end:
     j       .Lbad
+    .balign 64
+.Lwarm_recovery:
+    j       .Linitialize
 prefix_check_callee:
     li      t2, prefix_callee_value
 prefix_verify_callee:
@@ -78,7 +124,11 @@ prefix_first_read:
     fence   rw, rw
 prefix_check_slot:
     ld      t1, CTX_GPR(8)(t0)
+#ifdef BEFORE_CAPTURE
+    li      t2, prefix_slot_sentinel
+#else
     li      t2, prefix_caller_value
+#endif
 prefix_verify_slot:
     bne     t1, t2, .Lbad
 prefix_check_before:

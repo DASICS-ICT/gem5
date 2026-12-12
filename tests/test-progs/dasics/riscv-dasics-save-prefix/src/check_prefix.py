@@ -19,7 +19,10 @@ from prefix_trace import (
     require,
     rob_squash_window,
 )
-from save_capture import check_save_data
+from save_capture import (
+    check_save_data,
+    save_permit_gate,
+)
 
 
 def check_trace(events):
@@ -100,7 +103,13 @@ def check_trace(events):
     )
     find(r"Thread 0: Issuing instruction PC ")
     issued = rf"Thread 0: Issuing instruction PC \S+ \[sn:{owner}\]"
-    require(not re.search(issued, trace), f"Borrower {owner} issued")
+    resident = re.search(
+        rf"PRF save-resident tid=0 sn={save} owner={owner} arch=8 "
+        rf"phys={phys} gen={gen} addr={symbols['prefix_save_address']:#x}\b",
+        trace,
+    )
+    if resident is None:
+        require(not re.search(issued, trace), f"Borrower {owner} issued")
 
     branch = find(
         r"\[tid:0\] Squashing due to branch mispred "
@@ -136,6 +145,11 @@ def check_trace(events):
         rf"gen={gen} boundary={boundary}\b",
         undo.end(),
     )
+    if resident is not None:
+        check_early_squash(
+            events, inject, ready, resident, branch, hold, cancel
+        )
+        return
     release = find(
         rf"PRF release tid=0 sn=\d+ arch=8 phys={phys}\b",
         max(cancel.end(), owner_squash.end()),
@@ -160,6 +174,75 @@ def check_trace(events):
         f"borrowed s0/P{phys} for x{arch}, retried at {retry[1]} after "
         f"injection at {tick}. Both squashed; captured spill persisted. "
         "Guest checks passed."
+    )
+
+
+def check_early_squash(events, inject, ready, resident, branch, hold, cancel):
+    one, trace, symbols = events.one, events.text, events.symbols
+    save, owner, pc, phys, gen = inject.group(2, 3, 4, 5, 6)
+    slot, value = (
+        symbols["prefix_save_address"],
+        symbols["prefix_caller_value"],
+    )
+    captured = one(
+        rf"PRF save-capture tid=0 sn={save} sq=\d+ data={value:#x}\b"
+    )
+    check_save_data(events, "PRF", save, phys, pc, slot, value)
+    permit = one(
+        rf"PRF borrow-release tid=0 save={save} owner={owner} operands_ready=1\b"
+    )
+    issue = one(rf"PRF borrow-issue tid=0 owner={owner} phys={phys}\b")
+    borrowed_value = 0x300 + (int(pc, 16) - symbols["prefix_writes"]) // 4
+    written = one(
+        rf"Execute: Processing PC \({pc}=>\S+, \[tid:0\] \[sn:{owner}\]\.\n"
+        rf"[^\n]*RegFile: Setting int register {phys} to {borrowed_value:#x}\b"
+    )
+    ordered(inject, captured, resident, permit, issue, written, branch)
+    ordered(ready, permit)
+    freed = one(rf"PRF save-free tid=0 sn={save} phys={phys} gen={gen}\b")
+    ordered(cancel, freed)
+    moves = list(
+        re.finditer(
+            rf"(Enqueue|Dequeue) integer P{phys}\b", trace[hold.end() :]
+        )
+    )
+    require(
+        moves
+        and moves[0][1] == "Enqueue"
+        and hold.end() + moves[0].start() > freed.end()
+        and (len(moves) == 1 or moves[1][1] == "Dequeue"),
+        f"Abandoned P{phys} was not returned once before its next allocation",
+    )
+    require(
+        not re.search(
+            rf"PRF release tid=0 sn=\d+ arch=8 phys={phys}\b", trace
+        ),
+        "LEAVE restored the overwritten caller physical register",
+    )
+    load = one(
+        r"PRF load-inject tid=0 sn=(\d+) owner=(\d+) pc=(0x[\da-f]+) "
+        rf"arch=8 new=(\d+) addr={slot:#x}\b"
+    )
+    load_sn, reader, read_pc, restored = load.groups()
+    result = one(
+        rf"PRF load-result tid=0 sn={load_sn} phys={restored} "
+        rf"addr={slot:#x} value={value:#x}\b"
+    )
+    loaded = one(
+        rf"PRF load-retire tid=0 sn={load_sn} owner={reader} arch=8 "
+        rf"phys={restored} addr={slot:#x}\b"
+    )
+    read = one(
+        rf"Execute: Processing PC \({read_pc}=>\S+, \[tid:0\] \[sn:{reader}\]\.\n"
+        rf"{REG_READ} {restored}, has data {value:#x}\b"
+    )
+    passed = one(rf"PRF retire tid=0 sn=\d+ pc={symbols['prefix_pass']:#x}\b")
+    ordered(branch, load, result, read, passed)
+    ordered(result, loaded, passed)
+    print(
+        f"SAVE {save} captured {value:#x}; owner {owner} overwrote P{phys} "
+        f"before branch {branch[1]}. Squash returned P once; LOAD {load_sn} "
+        f"restored A through its fixed slot. Guest checks passed."
     )
 
 
@@ -232,7 +315,16 @@ def check_retirement(events, case):
     require(trace.count("PRF borrow-release ") == 1, "Spurious SAVE permit")
     issue = one(rf"PRF borrow-issue tid=0 owner={owner} phys={held}\b")
     owner_retire = one(rf"PRF retire tid=0 sn={owner} pc={borrower_pc}\b")
-    ordered(inject, borrow, wait, save_retire, release, issue, owner_retire)
+    resident = one(
+        rf"PRF save-resident tid=0 sn={save} owner={owner} arch={saved_arch} phys={held} "
+        rf"gen={gen} addr={pc('save_address')}\b"
+    )
+    gate = save_permit_gate(
+        events, "PRF", save, saved_arch, save_retire, resident
+    )
+    ordered(inject, borrow, wait, release, issue, owner_retire)
+    ordered(gate, release)
+    ordered(save_retire, owner_retire)
     ordered(
         inject,
         sq,
@@ -243,16 +335,23 @@ def check_retirement(events, case):
     leave_retire = retired("leave")
     leave = leave_retire[1]
     if case == "retire":
-        waits = re.search(
-            rf"PRF leave-wait tid=0 sn={leave} save={save} owner={owner} gen={gen}\b",
-            trace,
+        first_attempt = events.find(
+            rf"\[tid:0\] Processing instruction \[sn:{leave}\] "
+            rf"with PC \({pc('leave')}=>\S+"
         )
-        require(waits, "LEAVE never waited for its pending SAVE")
-        ordered(borrow, waits, save_retire)
-    resident = one(
-        rf"PRF save-resident tid=0 sn={save} owner={owner} arch={saved_arch} phys={held} "
-        rf"gen={gen} addr={pc('save_address')}\b"
-    )
+        waits = list(
+            re.finditer(
+                rf"PRF leave-wait tid=0 sn={leave} save={save} owner={owner} gen={gen}\b",
+                trace,
+            )
+        )
+        if gate is not resident or first_attempt.start() < resident.start():
+            require(waits, "LEAVE did not wait before its SAVE permit")
+            ordered(borrow, first_attempt, waits[0], gate)
+            ordered(waits[-1], gate)
+        else:
+            require(not waits, "LEAVE waited after s0 capture")
+            ordered(resident, first_attempt)
     leave_slot = one(
         rf"PRF leave-slot tid=0 sn={leave} arch={saved_arch} old={b_phys} "
         rf"addr={pc('save_address')}\b"
@@ -264,7 +363,8 @@ def check_retirement(events, case):
         rf"PRF leave-slot-retire tid=0 sn={leave} arch={saved_arch} old={b_phys}\n"
         rf"[^\n]*Enqueue integer P{b_phys}\b"
     )
-    ordered(save_retire, resident, leave_slot, slot_commit)
+    ordered(resident, leave_slot, slot_commit)
+    ordered(save_retire, slot_commit)
     ordered(owner_retire, slot_commit, leave_retire, freed)
     next_pc = int(borrower_pc, 16) + 4
     if bounds and next_pc < symbols["prefix_pressure_end"]:
@@ -878,7 +978,16 @@ def check_save_bounds(
         rf"\[tid:0\] \[sn:{owner}\]\.\n"
         rf"[^\n]*RegFile: Setting int register {held} to {owner_value:#x}\b"
     )
-    ordered(inject, sq, issue, owner_write, owner_retire, leave)
+    resident = one(
+        rf"PRF save-resident tid=0 sn={save} owner={owner} arch=(\d+) "
+        rf"phys={held} gen=\d+ addr={slot}\b"
+    )
+    retirement = one(rf"PRF save-retire tid=0 sn={save} owner={owner}\b")
+    gate = save_permit_gate(
+        events, "PRF", save, int(resident[1]), retirement, resident
+    )
+    ordered(inject, gate, issue, owner_write, owner_retire, leave)
+    ordered(sq, retirement, owner_retire)
     require(
         "Fault (DASICS check," not in events.text
         and events.symbols["trusted_start"]
@@ -1405,6 +1514,8 @@ def main():
             "squash",
             "retire",
             "retain-squash",
+            "retain-after-write",
+            "retain-before-capture",
             "load",
             "sequential-calls",
             "load-squash",
@@ -1467,6 +1578,8 @@ def main():
         "fpr",
         "fpr-save-squash",
         "retain-squash",
+        "retain-after-write",
+        "retain-before-capture",
     ):
         parser.error(
             "--require-save-capture is unavailable for this SAVE case"
@@ -1515,6 +1628,10 @@ def main():
                 "first-rmw-squash",
                 "leave-squash",
                 "retain-squash",
+                "squash",
+                "retire",
+                "retain-after-write",
+                "retain-before-capture",
             )
         ):
             flags += ",IEW"
@@ -1716,7 +1833,7 @@ def main():
                     first + stream.read(), symbols, fetch_stride, max_loads=2
                 )
                 check_dual(events, args.case)
-            elif args.case == "retain-squash":
+            elif args.case.startswith("retain-"):
                 from check_retain_squash import check_retain_squash
 
                 entry = f"with PC ({symbols['trusted_entry']:#x}=>"
@@ -1728,7 +1845,7 @@ def main():
                     fetch_stride,
                     require_capture=True,
                 )
-                check_retain_squash(events)
+                check_retain_squash(events, args.case)
             elif bounds:
                 # Keep U-mode setup, including the initial sentinel store.
                 entry = f"with PC ({symbols['trusted_entry']:#x}=>"

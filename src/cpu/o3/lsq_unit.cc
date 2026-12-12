@@ -71,6 +71,11 @@
 #include "sim/faults.hh"
 #include "sim/system.hh"
 
+#if USE_DASICS
+#include "arch/riscv/faults.hh"
+
+#endif
+
 namespace gem5
 {
 
@@ -192,6 +197,14 @@ LSQUnit::completeDataAccess(PacketPtr pkt)
 
     assert(!cpu->switchedOut());
 #if USE_DASICS
+    if (inst->isDasicsS0Save() && ownsCapturedDasicsSave(request) &&
+        inst->sqIt->holdsEarlyS0()) {
+        if (pkt->isError() || pkt->htmTransactionFailedInCache()) {
+            inst->sqIt->recoverDasicsS0Save();
+        } else {
+            cpu->completeDasicsS0Save(lsqID, inst->seqNum);
+        }
+    }
     if (inst->isSquashed() && ownsCapturedDasicsSave(request) &&
         storeQueue[inst->sqIdx].retainedSave()) {
         assert(inst->isStore() && !request->needWBToRegister());
@@ -940,10 +953,11 @@ LSQUnit::willWB()
 
 #if USE_DASICS
 bool
-LSQUnit::hasRetainedDasicsSave() const
+LSQUnit::hasBlockingRetainedDasicsSave() const
 {
     for (const auto &entry : storeQueue) {
-        if (entry.valid() && entry.retainedSave() && !entry.completed()) {
+        if (entry.valid() && entry.retainedSave() && !entry.completed() &&
+            !entry.holdsEarlyS0()) {
             return true;
         }
     }
@@ -962,6 +976,48 @@ LSQUnit::ownsCapturedDasicsSave(const LSQRequest *request) const
            entry.hasCapturedData() && entry.request() == request;
 }
 
+bool
+LSQUnit::validDasicsSaveWrite(SQEntry &entry) const
+{
+    const auto &inst = entry.instruction();
+    auto *req = entry.request();
+    return req && !req->isSplit() && req->isTranslationComplete() &&
+           req->isMemAccessRequired() && !req->hasStaleTranslation() &&
+           inst->getFault() == NoFault && inst->memAccessFault == NoFault &&
+           req->req()->hasPaddr() && !req->req()->isLocalAccess() &&
+           !req->req()->isUncacheable() && !req->req()->isStrictlyOrdered() &&
+           cpu->system->isMemAddr(req->req()->getPaddr()) &&
+           req->req()->getSize() == sizeof(RegVal) &&
+           req->getVaddr() ==
+               cpu->dasicsContextSlotAddr(lsqID, inst->srcRegIdx(0)) &&
+           (!entry.holdsEarlyS0() ||
+            cpu->validDasicsS0Restore(lsqID, inst->seqNum));
+}
+
+void
+LSQUnit::confirmDasicsS0Translation(const LSQRequest *request)
+{
+    if (ownsCapturedDasicsSave(request)) {
+        auto &entry = *request->instruction()->sqIt;
+        if (entry.holdsEarlyS0() && validDasicsSaveWrite(entry)) {
+            entry.recordDasicsS0PA(request->req()->getPaddr());
+        }
+    }
+}
+
+bool
+LSQUnit::cancelInvalidDasicsS0Write()
+{
+    if (!storeWBIt->holdsEarlyS0() || validDasicsSaveWrite(*storeWBIt)) {
+        return false;
+    }
+    // A flush or frame change may intervene even after a rejected cache send.
+    storeWBIt->recoverDasicsS0Save();
+    isStoreBlocked = false;
+    completeStore(storeWBIt++, "dasics_s0_recovery");
+    return true;
+}
+
 void
 LSQUnit::prepareRetainedDasicsSaves()
 {
@@ -977,18 +1033,12 @@ LSQUnit::prepareRetainedDasicsSaves()
             continue;
         }
 
-        // A canceled borrower still owns its original physical register.
-        // Faulted or invalidated backup requests can therefore be dropped.
+        // An invalid request cannot publish into the current frame. An s0
+        // borrower may already have reused the physical register.
         if (request->hasStaleTranslation() ||
-            (request->isTranslationComplete() &&
-             (!request->isMemAccessRequired() || inst->getFault() != NoFault ||
-              inst->memAccessFault != NoFault ||
-              request->req()->isLocalAccess() ||
-              request->req()->isUncacheable() ||
-              request->req()->isStrictlyOrdered() ||
-              !cpu->system->isMemAddr(request->req()->getPaddr()) ||
-              request->getVaddr() !=
-                  cpu->dasicsContextSlotAddr(lsqID, inst->srcRegIdx(0))))) {
+            (it->holdsEarlyS0() &&
+             !cpu->validDasicsS0Restore(lsqID, inst->seqNum)) ||
+            (request->isTranslationComplete() && !validDasicsSaveWrite(*it))) {
             DPRINTF(O3RegPressure,
                     "%s save-retain-drop tid=%u sn=%llu sq=%d\n",
                     UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
@@ -999,6 +1049,7 @@ LSQUnit::prepareRetainedDasicsSaves()
             if (it == storeWBIt) {
                 isStoreBlocked = false;
             }
+            it->recoverDasicsS0Save();
             it->clear();
             cpu->activityThisCycle();
             iewStage->updateLSQNextCycle = true;
@@ -1033,6 +1084,11 @@ void
 LSQUnit::writebackBlockedStore()
 {
     assert(isStoreBlocked);
+#if USE_DASICS
+    if (cancelInvalidDasicsS0Write()) {
+        return;
+    }
+#endif
     storeWBIt->request()->sendPacketToCache();
     if (storeWBIt->request()->isSent()){
         storePostSend();
@@ -1080,6 +1136,11 @@ LSQUnit::writebackStores()
             continue;
         }
 
+#if USE_DASICS
+        if (cancelInvalidDasicsS0Write()) {
+            continue;
+        }
+#endif
         assert(storeWBIt->hasRequest());
         assert(!storeWBIt->committed());
 
@@ -1334,6 +1395,7 @@ LSQUnit::squash(const InstSeqNum &squashed_num,
                     UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
                     inst->threadNumber, inst->seqNum, inst->sqIdx,
                     store_it->hasCapturedData());
+            store_it->recoverDasicsS0Save();
         }
 #endif
 
@@ -1674,6 +1736,157 @@ LSQUnit::cacheLineSize()
     return cpu->cacheLineSize();
 }
 
+#if USE_DASICS
+// Compare the translated fragments, including physical aliases and split
+// accesses. The s0 slot is aligned and fits in one fragment.
+static bool
+overlapsDasicsWord(LSQRequest *request, Addr slot)
+{
+    for (const auto &fragment : request->_reqs) {
+        if (fragment->hasPaddr()) {
+            const Addr start = fragment->getPaddr();
+            if (start <= slot ? slot - start < fragment->getSize()
+                              : start - slot < sizeof(RegVal)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::optional<Fault>
+LSQUnit::readPendingDasicsS0(LSQRequest *request)
+{
+    const auto &load = request->instruction();
+    const InstSeqNum tag = load->dasicsRestoreSave;
+    if (!tag && !cpu->pendingDasicsS0Save(lsqID)) {
+        return std::nullopt;
+    }
+    const auto req = request->mainReq();
+    auto access_fault = [&]() -> Fault {
+        return std::make_shared<RiscvISA::AddressFault>(
+            req->getVaddr(), RiscvISA::ExceptionCode::LOAD_ACCESS);
+    };
+    if (tag) {
+        // pushRequest has completed translation and applied the ISA check.
+        // A LOAD carrying old-frame metadata may no longer use that frame.
+        if (!load->isDasicsLoad() || load->seqNum <= tag ||
+            !load->destRegIdx(0).is(IntRegClass) ||
+            load->destRegIdx(0).index() != 8 || load->threadNumber != lsqID ||
+            request->isSplit() || !req->hasPaddr() ||
+            req->getSize() != sizeof(RegVal) || req->isLocalAccess() ||
+            req->isUncacheable() || req->isStrictlyOrdered() ||
+            !cpu->system->isMemAddr(req->getPaddr()) ||
+            req->getVaddr() !=
+                cpu->dasicsContextSlotAddr(lsqID, load->destRegIdx(0)) ||
+            !cpu->validDasicsS0Restore(lsqID, tag, req->getPaddr())) {
+            return access_fault();
+        }
+        if (request->hasStaleTranslation()) {
+            return std::make_shared<ReExec>();
+        }
+    }
+
+    SQEntry *source = nullptr;
+    bool wait = false;
+    bool newer_write_completed = false;
+    for (auto it = storeQueue.begin();
+         it < storeQueue.end() && it < load->sqIt; ++it) {
+        if (!it->valid()) {
+            continue;
+        }
+        const auto &store = it->instruction();
+        assert(store->seqNum < load->seqNum);
+        if (it->completed()) {
+            // Same-line acknowledgments may arrive out of SQ order.
+            if (tag && store->seqNum > tag && it->hasRequest() &&
+                overlapsDasicsWord(it->request(), req->getPaddr())) {
+                newer_write_completed = true;
+            }
+            continue;
+        }
+        auto *store_req = it->request();
+        if (tag && tag == store->seqNum) {
+            if (store->threadNumber != lsqID || !store->isDasicsS0Save()) {
+                return access_fault();
+            }
+            if (!it->holdsEarlyS0()) {
+                // Its failed request transferred ownership to Rename.
+                continue;
+            }
+            // The capture may precede the original write translation. Do
+            // not read memory, or accept an unrelated physical translation.
+            if ((!it->retainedSave() && !it->size()) ||
+                !validDasicsSaveWrite(*it)) {
+                wait = true;
+            } else if (store_req->req()->getPaddr() != req->getPaddr() ||
+                       store_req->getVaddr() != req->getVaddr()) {
+                return access_fault();
+            } else {
+                source = &*it;
+            }
+        } else if (tag && store->seqNum > tag) {
+            // An intervening store may supply newer bytes at this address.
+            // Let it drain before choosing a source, including PA aliases.
+            if (!store_req || !store_req->isTranslationComplete() ||
+                overlapsDasicsWord(store_req, req->getPaddr())) {
+                wait = true;
+            }
+        } else if (it->holdsEarlyS0() && !tag) {
+            // Ordinary accesses retain memory ordering, without exposing
+            // the private SQ forwarding path to an untagged load.
+            if (!store_req || !store_req->isTranslationComplete() ||
+                !store_req->req()->hasPaddr() ||
+                overlapsDasicsWord(request, store_req->req()->getPaddr())) {
+                wait = true;
+            }
+        }
+    }
+
+    if (wait || (source && newer_write_completed)) {
+        // The load has not observed memory. Recheck the original SQ owner
+        // on replay and exclude this attempt from order-violation checks.
+        load->effAddrValid(false);
+        iewStage->retryMemInst(load);
+        return NoFault;
+    }
+    if (!tag) {
+        return std::nullopt;
+    }
+
+    std::optional<RegVal> word;
+    if (source) {
+        word = source->capturedDasicsWord();
+        DPRINTF(O3RegPressure,
+                "PRF s0-forward tid=%u save=%llu load=%llu sq=%d va=%#x "
+                "pa=%#x data=%#x retained=%u sent=%u\n",
+                lsqID, tag, load->seqNum, source->instruction()->sqIdx,
+                req->getVaddr(), req->getPaddr(), *word,
+                source->retainedSave(), source->request()->isSent());
+    } else {
+        // A failed spill retains the private architectural register. Guest
+        // writes to the slot have normal memory semantics after publication.
+        word = cpu->readRecoveredDasicsS0(lsqID, tag);
+    }
+    if (!word) {
+        return std::nullopt;
+    }
+
+    assert(!request->isAnyOutstandingRequest());
+    if (!load->memData) {
+        load->memData = new uint8_t[sizeof(RegVal)];
+    }
+    const RegVal encoded = htole(*word);
+    memcpy(load->memData, &encoded, sizeof(encoded));
+    PacketPtr pkt = Packet::createRead(req);
+    pkt->dataStatic(load->memData);
+    auto *wb = new WritebackEvent(load, pkt, this, "dasics_s0_forward");
+    cpu->schedule(wb, curTick());
+    ++stats.forwLoads;
+    return NoFault;
+}
+#endif
+
 Fault
 LSQUnit::read(LSQRequest *request, ssize_t load_idx)
 {
@@ -1717,6 +1930,11 @@ LSQUnit::read(LSQRequest *request, ssize_t load_idx)
             request->mainReq()->getPaddr(), request->isSplit() ? " split" :
             "");
 
+#if USE_DASICS
+    if (auto handled = readPendingDasicsS0(request)) {
+        return *handled;
+    }
+#endif
     if (request->mainReq()->isLLSC()) {
         // Disable recording the result temporarily.  Writing to misc
         // regs normally updates the result, but this is not the
@@ -1755,7 +1973,7 @@ LSQUnit::read(LSQRequest *request, ssize_t load_idx)
             continue;
         }
 #if USE_DASICS
-        if (store_it->retainedSave()) {
+        if (store_it->retainedSave() || store_it->holdsEarlyS0()) {
             continue;
         }
 #endif
@@ -1996,7 +2214,14 @@ LSQUnit::write(LSQRequest *request, uint8_t *data, ssize_t store_idx)
     assert(size <= SQEntry::DataSize || store_no_data);
 
 #if USE_DASICS
-    const auto &store = storeQueue[store_idx].instruction();
+    auto &entry = storeQueue[store_idx];
+    const auto &store = entry.instruction();
+    if (entry.holdsEarlyS0() && !validDasicsSaveWrite(entry)) {
+        entry.recoverDasicsS0Save();
+        request->setStateToFault();
+        return std::make_shared<RiscvISA::AddressFault>(
+            request->getVaddr(), RiscvISA::ExceptionCode::STORE_ACCESS);
+    }
     if (store->isDasicsSave()) {
         // Translation made this payload eligible for the normal store path.
         assert(storeQueue[store_idx].hasCapturedData() &&
@@ -2095,7 +2320,32 @@ SQEntry::dasicsSaveOperand()
              UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
              reuse ? "reuse" : "capture", inst->threadNumber, inst->seqNum,
              inst->sqIdx, letoh(word));
+    if (!reuse && inst->isDasicsS0Save()) {
+        earlyS0 =
+            inst->cpu->captureDasicsS0Save(inst->threadNumber, inst->seqNum);
+    }
     return letoh(word);
+}
+
+RegVal
+SQEntry::capturedDasicsWord() const
+{
+    assert(hasCapturedData());
+    RegVal word;
+    memcpy(&word, _data, sizeof(word));
+    return letoh(word);
+}
+
+void
+SQEntry::recoverDasicsS0Save()
+{
+    const auto &inst = instruction();
+    if (holdsEarlyS0()) {
+        inst->cpu->recoverDasicsS0Save(inst->threadNumber, inst->seqNum,
+                                       capturedDasicsWord(), originalS0PA);
+        earlyS0 = false;
+        size() = 0;
+    }
 }
 #endif
 
@@ -2109,6 +2359,8 @@ SQEntry::clear()
     LSQEntry::clear();
 #if USE_DASICS
     dataCaptured = false;
+    earlyS0 = false;
+    originalS0PA.reset();
     retainedDasicsSave = false;
 #endif
     _canWB = _completed = _committed = _isAllZeros = false;

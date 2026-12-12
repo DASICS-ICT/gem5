@@ -95,7 +95,10 @@ def check_concurrent(
                         record = saves[save]
                         if save <= boundary < record["owner"]:
                             record["detached"] = True
-                            if "resident" in record:
+                            if (
+                                "resident" in record
+                                and "save-retire" in record
+                            ):
                                 release(save)
             if "Inserting PC" in line:
                 match = rob_insert.search(line)
@@ -153,9 +156,19 @@ def check_concurrent(
                     f"reservations and configured cap {cap}",
                 )
                 blocked.add(bank)
+            elif kind == "save-capture":
+                require(
+                    "capture" not in saves[sn], f"SAVE {sn} captured twice"
+                )
+                saves[sn]["capture"] = (order, f["data"])
             elif kind == "save-sq":
                 require("sq" not in saves[sn], f"SAVE {sn} published twice")
                 saves[sn]["sq"] = (f["va"], f["data"])
+                if "backing" in saves[sn]:
+                    require(
+                        saves[sn]["sq"] == saves[sn]["backing"],
+                        f"SAVE {sn} changed its captured backing",
+                    )
             elif kind in ("save-retain", "save-send", "save-complete"):
                 require(kind not in saves[sn], f"Duplicate {kind} for {sn}")
                 saves[sn][kind] = order
@@ -170,6 +183,8 @@ def check_concurrent(
                         sn > f["boundary"], f"Canceled surviving SAVE {sn}"
                     )
                     release(sn)
+                elif record.get("detached") and "resident" in record:
+                    release(sn)
             elif kind == "borrow-undo":
                 save = owners[sn]
                 record = saves[save]
@@ -183,22 +198,37 @@ def check_concurrent(
                 offset = 8 * (reg - 1) if bank == "PRF" else 256 + 8 * reg
                 value = (0x400 if bank == "PRF" else 0x500) + reg
                 owner = 0 if record.get("detached") else record["owner"]
+                early = "save-retire" not in record
+                backing = (frame + offset, value)
                 require(
-                    record["sq"] == (frame + offset, value)
-                    and f["addr"] == frame + offset
-                    and "save-retire" in record
+                    f["addr"] == frame + offset
+                    and record["key"] == (bank, f["phys"])
                     and f["owner"] == owner,
-                    f"Incorrect frame, value or retirement for SAVE {sn}",
+                    f"Incorrect frame, physical register or owner for SAVE {sn}",
                 )
+                if early:
+                    require(
+                        bank == "PRF"
+                        and reg == 8
+                        and record.get("capture", (None, None))[1] == value,
+                        f"SAVE {sn} transferred ownership without an s0 capture",
+                    )
+                else:
+                    require(
+                        record.get("sq") == backing,
+                        f"Incorrect retired SAVE {sn} data",
+                    )
                 by_slot[f["addr"]] = sn
                 record["resident"] = order
-                if not f["owner"]:
+                record["early"] = early
+                record["backing"] = backing
+                if not f["owner"] and not early:
                     release(sn)
             elif kind == "borrow-release":
                 record = saves[f["save"]]
                 require(
                     record["owner"] == f["owner"]
-                    and "save-retire" in record
+                    and ("save-retire" in record or record.get("early"))
                     and "release" not in record,
                     "Wrong or premature SAVE wakeup",
                 )
@@ -217,7 +247,7 @@ def check_concurrent(
             elif kind == "load-retire":
                 record = saves[by_slot.pop(f["addr"])]
                 require(
-                    record["sq"] == results[sn],
+                    record["backing"] == results[sn],
                     f"Wrong restored bits at LOAD {sn}",
                 )
                 record["restored"] = True
@@ -277,7 +307,7 @@ def check_concurrent(
             )
         print(
             "Delayed SAVE retries with one PRF read, matching SQ/LOAD bits "
-            f"and borrower issue after retirement: {dict(witnesses)}"
+            f"and borrower issue after its permit: {dict(witnesses)}"
         )
     else:
         print(

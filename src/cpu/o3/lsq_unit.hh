@@ -43,6 +43,7 @@
 #define __CPU_O3_LSQ_UNIT_HH__
 
 #include <cstring>
+#include <optional>
 
 #include "arch/generic/debugfaults.hh"
 #include "arch/generic/vec_reg.hh"
@@ -132,6 +133,10 @@ class SQEntry : public LSQEntry
 #if USE_DASICS
     // SAVE's source is latched independently of translation and forwarding.
     bool dataCaptured = false;
+    // Rename transferred the protected s0 source to this particular entry.
+    bool earlyS0 = false;
+    // Only a successful original write translation establishes PA identity.
+    std::optional<Addr> originalS0PA;
     // Squashing the borrower leaves this authorized backup owned by the SQ.
     bool retainedDasicsSave = false;
 #endif
@@ -151,6 +156,18 @@ class SQEntry : public LSQEntry
     static constexpr size_t DataSize = sizeof(_data);
 #if USE_DASICS
     RegVal dasicsSaveOperand();
+    RegVal capturedDasicsWord() const;
+    void recoverDasicsS0Save();
+    bool
+    holdsEarlyS0() const
+    {
+        return earlyS0;
+    }
+    void
+    recordDasicsS0PA(Addr pa)
+    {
+        originalS0PA = pa;
+    }
     bool
     hasCapturedData() const
     {
@@ -395,8 +412,9 @@ class LSQUnit
     bool willWB();
 
 #if USE_DASICS
-    bool hasRetainedDasicsSave() const;
+    bool hasBlockingRetainedDasicsSave() const;
     bool ownsCapturedDasicsSave(const LSQRequest *request) const;
+    void confirmDasicsS0Translation(const LSQRequest *request);
 #endif
 
     /** Handles doing the retry. */
@@ -429,6 +447,9 @@ class LSQUnit
 #if USE_DASICS
     /** Consume completed translation without executing a squashed SAVE. */
     void prepareRetainedDasicsSaves();
+    bool validDasicsSaveWrite(SQEntry &entry) const;
+    bool cancelInvalidDasicsS0Write();
+    std::optional<Fault> readPendingDasicsS0(LSQRequest *request);
 #endif
 
   public:

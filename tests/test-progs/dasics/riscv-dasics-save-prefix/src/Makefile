@@ -9,8 +9,8 @@ ifeq ($(SAVE_CASE),squash)
 PROGRAM := riscv-dasics-save-prefix
 else ifeq ($(SAVE_CASE),retire)
 PROGRAM := riscv-dasics-save-retire
-else ifeq ($(SAVE_CASE),retain-squash)
-PROGRAM := riscv-dasics-save-retain-squash
+else ifneq ($(filter retain-squash retain-after-write retain-before-capture,$(SAVE_CASE)),)
+PROGRAM := riscv-dasics-save-$(SAVE_CASE)
 else ifeq ($(SAVE_CASE),load)
 PROGRAM := riscv-dasics-save-load
 else ifeq ($(SAVE_CASE),sequential-calls)
@@ -103,10 +103,13 @@ endif
 ifeq ($(SAVE_CASE),concurrent)
 CFLAGS += $(CPPFLAGS)
 endif
-ifeq ($(SAVE_CASE),retain-squash)
+ifneq ($(filter retain-squash retain-after-write retain-before-capture,$(SAVE_CASE)),)
 CFLAGS += $(CPPFLAGS)
 LDFLAGS += -Wl,--defsym,prefix_before_address=a_stack_top-16 \
     -Wl,--defsym,prefix_after_address=a_stack_top-8
+endif
+ifneq ($(filter retain-after-write retain-before-capture,$(SAVE_CASE)),)
+$(OUT): riscv-dasics-save-retain-squash.S
 endif
 ifeq ($(SAVE_CASE),fpr)
 CFLAGS += -DFPR_INDEX=$(FPR_INDEX)

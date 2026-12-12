@@ -4,7 +4,26 @@
 import re
 from collections import defaultdict
 
-from prefix_trace import require
+from prefix_trace import (
+    ordered,
+    require,
+)
+
+
+def save_permit_gate(events, bank, sn, arch, retirement, resident):
+    """Return the observed release gate, retaining archived retirement traces."""
+    if resident.start() < retirement.start():
+        require(
+            bank == "PRF" and arch == 8,
+            f"Only s0 may transfer ownership before SAVE {sn} retires",
+        )
+        capture = events.one(
+            rf"PRF save-capture tid=0 sn={sn} sq=\d+ data=\S+"
+        )
+        ordered(capture, resident)
+        return resident
+    ordered(retirement, resident)
+    return retirement
 
 
 class SaveExecutions:

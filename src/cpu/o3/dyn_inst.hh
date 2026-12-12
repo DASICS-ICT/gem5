@@ -165,6 +165,9 @@ class DynInst : public ExecContext, public RefCounted
 
     // An owner's SAVE identity survives the issue permission it grants.
     InstSeqNum dasicsBorrowSave = 0;
+    bool dasicsS0Borrower = false;
+    // A recovery LOAD may outlive or be replayed after its producing SAVE.
+    InstSeqNum dasicsRestoreSave = 0;
     bool
     isDasicsSaveBorrower() const
     {
@@ -627,6 +630,12 @@ class DynInst : public ExecContext, public RefCounted
     dasicsSaveReg() const override
     {
         return isDasicsSave() ? &staticInst->srcRegIdx(0) : nullptr;
+    }
+    bool
+    isDasicsS0Save() const
+    {
+        const auto *reg = dasicsSaveReg();
+        return reg && reg->is(IntRegClass) && reg->index() == 8;
     }
     RegVal
     dasicsSaveOperand() override

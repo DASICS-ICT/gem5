@@ -791,7 +791,8 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
 #if USE_DASICS
     if (new_inst->isDasicsSave()) {
         auto &deps = dasicsSaveDeps[new_inst->threadNumber];
-        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner, nullptr};
+        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner, nullptr,
+                                 new_inst->isDasicsS0Save()};
         const bool inserted = deps.emplace(new_inst->seqNum, dep).second;
         panic_if(!inserted, "Duplicate DASICS SAVE %llu", new_inst->seqNum);
     } else if (new_inst->isDasicsSaveBorrower()) {
@@ -1007,7 +1008,17 @@ InstructionQueue::scheduleReadyInsts()
 
         assert(issuing_inst->seqNum == (*order_it).oldestInst);
 
-        if (issuing_inst->isSquashed()) {
+        bool squashed = issuing_inst->isSquashed();
+#if USE_DASICS
+        // Execute can discover an older redirect after capture granted the
+        // borrower in this cycle. Discard its ready entry before FU selection.
+        if (issuing_inst->dasicsS0Borrower &&
+            iewStage->hasOlderRedirect(issuing_inst->threadNumber,
+                                       issuing_inst->seqNum)) {
+            squashed = true;
+        }
+#endif
+        if (squashed) {
             readyInsts[op_class].pop();
 
             if (!readyInsts[op_class].empty()) {
@@ -1601,12 +1612,15 @@ InstructionQueue::doSquash(ThreadID tid)
             assert(dependGraph.empty(dest_reg->flatIndex()));
             dependGraph.clearInst(dest_reg->flatIndex());
 #if USE_DASICS
-            // Until SAVE retires, the protected mapping still owns the
-            // old, ready value. After retirement P is an ordinary dest.
-            const auto save = squashed_inst->dasicsBorrowSave;
-            if (squashed_inst->waitingForDasicsSave &&
-                !dasicsSaveDeps[tid].at(save).retired) {
-                regScoreboard[dest_reg->flatIndex()] = true;
+            if (squashed_inst->waitingForDasicsSave) {
+                const auto &dep =
+                    dasicsSaveDeps[tid].at(squashed_inst->dasicsBorrowSave);
+                regScoreboard[dest_reg->flatIndex()] =
+                    dep.permit == SavePermit::Pending;
+            } else if (squashed_inst->dasicsS0Borrower) {
+                // P may already hold a wrong-path result. Recovery obtains
+                // the saved value from the capture, even after writeback.
+                regScoreboard[dest_reg->flatIndex()] = false;
             }
 #endif
         }
@@ -1706,19 +1720,42 @@ InstructionQueue::addToProducers(const DynInstPtr &new_inst)
 
 #if USE_DASICS
 void
+InstructionQueue::captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn)
+{
+    completeDasicsSaveDependency(tid, save_sn, true);
+}
+
+void
 InstructionQueue::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
+{
+    completeDasicsSaveDependency(tid, save_sn, false);
+}
+
+void
+InstructionQueue::completeDasicsSaveDependency(ThreadID tid,
+                                               InstSeqNum save_sn,
+                                               bool on_capture)
 {
     auto &deps = dasicsSaveDeps[tid];
     const auto pos = deps.find(save_sn);
     if (pos == deps.end()) {
-        return; // A squash discarded the borrower but preserved SAVE.
+        return; // The borrower was released or squashed.
     }
 
     auto &dep = pos->second;
-    assert(!dep.retired);
-    dep.retired = true;
+    // Retirement also releases an s0 owner whose capture kept P protected.
+    if ((on_capture && !dep.grantOnCapture) ||
+        dep.permit != SavePermit::Pending) {
+        return;
+    }
     const auto &commit = fromCommit->commitInfo[tid];
-    if (dep.borrower && !(commit.squash && dep.owner > commit.doneSeqNum)) {
+    if ((commit.squash && dep.owner > commit.doneSeqNum) ||
+        (dep.grantOnCapture && iewStage->hasOlderRedirect(tid, dep.owner))) {
+        dep.permit = SavePermit::Canceled;
+        return;
+    }
+    dep.permit = SavePermit::Ready;
+    if (dep.borrower) {
         // addIfReady erases the dependency when it releases the borrower.
         DynInstPtr borrower = dep.borrower;
         addIfReady(borrower);
@@ -1738,7 +1775,12 @@ InstructionQueue::addIfReady(const DynInstPtr &inst)
         auto &deps = dasicsSaveDeps[inst->threadNumber];
         const auto pos = deps.find(inst->dasicsBorrowSave);
         assert(pos != deps.end() && pos->second.borrower == inst);
-        if (!pos->second.retired) {
+        if (pos->second.permit != SavePermit::Ready) {
+            return;
+        }
+        if (pos->second.grantOnCapture &&
+            iewStage->hasOlderRedirect(inst->threadNumber, inst->seqNum)) {
+            pos->second.permit = SavePermit::Canceled;
             return;
         }
 

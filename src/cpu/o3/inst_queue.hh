@@ -376,7 +376,9 @@ class InstructionQueue
     void squash(ThreadID tid);
 
 #if USE_DASICS
-    /** Deliver a successful SAVE retirement to its dynamic borrower. */
+    /** Deliver the first SQ capture of a SAVE of s0. */
+    void captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
+    /** Release any still-pending borrower on successful SAVE retirement. */
     void retireDasicsSave(ThreadID tid, InstSeqNum save_sn);
 #endif
 
@@ -433,14 +435,23 @@ class InstructionQueue
     std::list<DynInstPtr> instList[MaxThreads];
 
 #if USE_DASICS
-    // A SAVE may retire before its borrower reaches the IQ. Keep both
-    // identities until both events occur or the owner is squashed.
+    // The SAVE event may arrive before its borrower reaches the IQ. If a
+    // known squash wins, remember that its source was already saved.
+    enum class SavePermit
+    {
+        Pending,
+        Ready,
+        Canceled
+    };
     struct DasicsSaveDependency
     {
         InstSeqNum owner;
         DynInstPtr borrower;
-        bool retired = false;
+        bool grantOnCapture;
+        SavePermit permit = SavePermit::Pending;
     };
+    void completeDasicsSaveDependency(ThreadID tid, InstSeqNum save_sn,
+                                      bool on_capture);
     // Keyed by the prefix's sequence number, in the same order as its owner.
     std::map<InstSeqNum, DasicsSaveDependency> dasicsSaveDeps[MaxThreads];
 #endif

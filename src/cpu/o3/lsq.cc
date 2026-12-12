@@ -735,9 +735,9 @@ LSQ::hasStoresToWB(ThreadID tid)
 
 #if USE_DASICS
 bool
-LSQ::hasRetainedDasicsSave(ThreadID tid) const
+LSQ::hasBlockingRetainedDasicsSave(ThreadID tid) const
 {
-    return thread.at(tid)->hasRetainedDasicsSave();
+    return thread.at(tid)->hasBlockingRetainedDasicsSave();
 }
 #endif
 
@@ -866,7 +866,11 @@ LSQ::pushRequest(const DynInstPtr& inst, bool isLoad, uint8_t *data,
                 inst->setExecuted();
             } else {
                 if (inst->sqIdx >= 0) {
-                    thread[tid]->storeQueue[inst->sqIdx].setRequest(nullptr);
+                    auto &entry = thread[tid]->storeQueue[inst->sqIdx];
+#if USE_DASICS
+                    entry.recoverDasicsS0Save();
+#endif
+                    entry.setRequest(nullptr);
                 }
                 request->discard();
                 inst->clearRequest();
@@ -910,6 +914,9 @@ SingleDataRequest::finish(const Fault &fault, const RequestPtr &request,
         LSQRequest::_inst->fault = fault;
         LSQRequest::_inst->translationCompleted(true);
 #if USE_DASICS
+        if (_inst->isDasicsS0Save() && fault == NoFault) {
+            _port.confirmDasicsS0Translation(this);
+        }
         if (_inst->isSquashed()) {
             // The SQ must consume this result without reissuing the SAVE.
             DPRINTF(O3RegPressure,

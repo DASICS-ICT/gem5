@@ -1164,6 +1164,54 @@ CPU::addInst(const DynInstPtr &inst)
 
 #if USE_DASICS
 bool
+CPU::captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn)
+{
+    if (!rename.captureDasicsS0Save(tid, save_sn)) {
+        return false;
+    }
+    iew.instQueue.captureDasicsS0Save(tid, save_sn);
+    return true;
+}
+
+void
+CPU::completeDasicsS0Save(ThreadID tid, InstSeqNum save_sn)
+{
+    rename.completeDasicsS0Save(tid, save_sn);
+}
+
+void
+CPU::recoverDasicsS0Save(ThreadID tid, InstSeqNum save_sn, RegVal bits,
+                         std::optional<Addr> original_pa)
+{
+    rename.recoverDasicsS0Save(tid, save_sn, bits, original_pa);
+}
+
+bool
+CPU::pendingDasicsS0Save(ThreadID tid) const
+{
+    return rename.pendingDasicsS0Save(tid);
+}
+
+bool
+CPU::validDasicsS0Restore(ThreadID tid, InstSeqNum save_sn,
+                          std::optional<Addr> load_pa) const
+{
+    return rename.validDasicsS0Restore(tid, save_sn, load_pa);
+}
+
+std::optional<RegVal>
+CPU::readRecoveredDasicsS0(ThreadID tid, InstSeqNum save_sn) const
+{
+    return rename.readRecoveredDasicsS0(tid, save_sn);
+}
+
+RegVal
+CPU::dasicsAddressSpace(ThreadID tid) const
+{
+    return readMiscRegNoEffect(RiscvISA::MISCREG_SATP, tid);
+}
+
+bool
 CPU::hasOlderRobInst(ThreadID tid, InstSeqNum seq_num)
 {
     return !rob.isEmpty(tid) && rob.readHeadInst(tid)->seqNum <= seq_num;
@@ -1210,6 +1258,7 @@ CPU::makeDasicsSave(const DynInstPtr &borrower, const RegId &arch_reg,
         makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst(arch_reg), 1);
     borrower->dasicsBorrowSave = save->seqNum;
     save->setDasicsSave();
+    borrower->dasicsS0Borrower = save->isDasicsS0Save();
     save->renamedSrcIdx(0, old_phys);
     return save;
 }

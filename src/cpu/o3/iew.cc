@@ -761,15 +761,28 @@ IEW::checkStall(ThreadID tid)
         ret_val = true;
     }
 #if USE_DASICS
-    // Older instructions already dispatched before the retained SAVE may
-    // drain. Hold the redirected path until the old frame writes complete.
-    if (ldstQueue.hasRetainedDasicsSave(tid)) {
+    // s0 recovery loads can obtain their data in the LSQ. Other retained
+    // frame writes still drain before redirected instructions dispatch.
+    if (ldstQueue.hasBlockingRetainedDasicsSave(tid)) {
         ret_val = true;
     }
 #endif
 
     return ret_val;
 }
+
+#if USE_DASICS
+bool
+IEW::hasOlderRedirect(ThreadID tid, InstSeqNum seq_num) const
+{
+    if (!toCommit->squash[tid]) {
+        return false;
+    }
+    const auto boundary = toCommit->squashedSeqNum[tid];
+    return seq_num > boundary ||
+           (seq_num == boundary && toCommit->includeSquashInst[tid]);
+}
+#endif
 
 void
 IEW::checkSignalsAndUpdate(ThreadID tid)

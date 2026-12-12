@@ -201,6 +201,23 @@ class Rename
     /** Squashes all instructions in a thread. */
     void squash(const InstSeqNum &squash_seq_num, ThreadID tid);
 
+#if USE_DASICS
+    bool captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
+    void completeDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
+    void recoverDasicsS0Save(ThreadID tid, InstSeqNum save_sn, RegVal value,
+                             std::optional<Addr> original_pa);
+    bool
+    validDasicsS0Restore(ThreadID tid, InstSeqNum save_sn,
+                         std::optional<Addr> load_pa = std::nullopt) const;
+    bool
+    pendingDasicsS0Save(ThreadID tid) const
+    {
+        return s0Backup[tid] && !s0Backup[tid]->recovered;
+    }
+    std::optional<RegVal> readRecoveredDasicsS0(ThreadID tid,
+                                                InstSeqNum save_sn) const;
+#endif
+
     /** Ticks rename, which processes all input signals and attempts to rename
      * as many instructions as possible.
      */
@@ -239,13 +256,13 @@ class Rename
     /** Arm next-cycle feedback on the first AUTO decision for this owner. */
     uint8_t autoRegLoanDelay(const DynInstPtr &inst, ThreadID tid,
                              const RegId &source);
-    /** Transfer recovery to the context slot after this exact SAVE retires. */
+    /** Retire this SAVE independently of any earlier SQ capture. */
     void retireDasicsSave(ThreadID tid, InstSeqNum save_sn);
     /** Observe a failed allocation for a destination or a restored source. */
     void traceRegWait(const DynInstPtr &head, RegClassType bank,
                       const RegId *restore = nullptr) const;
-    /** Check DASICS permissions and apply the authorized rename operation. */
-    void handleDasicsRename(const DynInstPtr &inst, ThreadID tid);
+    /** Apply an authorized request, or stall until the s0 slot is reusable. */
+    bool handleDasicsRename(const DynInstPtr &inst, ThreadID tid);
     void setRegLoanPolicy(ThreadID tid, InstSeqNum seq_num,
                           std::optional<StaticInst::RegLoanPolicy> policy);
     /** Apply a trusted protect or clear request to this thread's mappings. */
@@ -590,7 +607,34 @@ class Rename
         InstSeqNum generation;
         InstSeqNum borrowerSeqNum; // Cleared if only SAVE survives.
         bool saveRetired = false;
+        // Once SQ captures s0, even a squash cannot return recovery to P.
+        bool recoveryMoved = false;
     };
+    void moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
+                          PendingBorrow &borrow);
+    void freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
+                             const PendingBorrow &borrow);
+
+    struct S0Backup
+    {
+        InstSeqNum save;
+        RegId reg;
+        Addr slot;
+        RegVal addressSpace;
+        // After the last committed use, a pending write still owns its slot.
+        bool valueNeeded = true;
+        // A canceled or invalid write leaves its captured word on chip until
+        // the architectural value is replaced. Normal data stays in the SQ.
+        struct RecoveredWord
+        {
+            RegVal value;
+            // A later LOAD can consume the word only at the same translated
+            // address. Some failed SAVE requests never acquire a PA.
+            std::optional<Addr> physicalAddress;
+        };
+        std::optional<RecoveredWord> recovered;
+    };
+    std::optional<S0Backup> s0Backup[MaxThreads];
     using BorrowMap = std::map<InstSeqNum, PendingBorrow>;
     struct BorrowBank
     {
@@ -612,7 +656,7 @@ class Rename
     // independent ownership even when their bank-local PR indices coincide.
     static_assert(IntRegClass == 0 && FloatRegClass == 1);
     std::array<BorrowBank, 2> borrowBanks;
-    const BorrowMap::value_type *oldestBorrow(bool unretired_only) const;
+    const BorrowMap::value_type *oldestBorrow(bool awaiting_recovery) const;
     const bool dasicsSaveProbe;
     const unsigned numBorrowCandidates;
 #endif

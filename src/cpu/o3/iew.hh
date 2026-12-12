@@ -360,6 +360,9 @@ class IEW
   public:
     /** Instruction queue. */
     InstructionQueue instQueue;
+#if USE_DASICS
+    bool hasOlderRedirect(ThreadID tid, InstSeqNum seq_num) const;
+#endif
 
     /** Load / store queue. */
     LSQ ldstQueue;

@@ -10,6 +10,7 @@ from prefix_trace import (
     ordered,
     require,
 )
+from save_capture import save_permit_gate
 
 
 def check_saves(events):
@@ -58,8 +59,10 @@ def check_saves(events):
             rf"PRF slot-commit tid=0 sn={leave} arch={arch} addr={slot}\b"
         )
         ordered(protected, held, request, store, saved)
-        ordered(saved, backed, handoff, commit)
-        ordered(saved, permit, issue, borrower)
+        gate = save_permit_gate(events, "PRF", save, arch, saved, backed)
+        ordered(backed, handoff, commit)
+        ordered(saved, borrower)
+        ordered(gate, permit, issue, borrower)
         if previous_borrower:
             ordered(previous_borrower, borrower)
         previous_borrower = borrower

@@ -8,6 +8,7 @@ from prefix_trace import (
     ordered,
     require,
 )
+from save_capture import save_permit_gate
 
 
 class Saved(NamedTuple):
@@ -85,19 +86,10 @@ def check_spills(events, slots):
             rf"{bank} leave-slot-retire tid=0 sn={leave[1]} arch={arch} old={handoff[1]}\n"
             rf"[^\n]*Enqueue {fifo} P{handoff[1]}\b"
         )
-        ordered(
-            protect,
-            hold,
-            req,
-            sq,
-            retirement,
-            resident,
-            handoff,
-            commit,
-            leave,
-            freed,
-        )
-        ordered(retirement, permit, issue, borrower, leave)
+        gate = save_permit_gate(events, bank, sn, arch, retirement, resident)
+        ordered(protect, hold, req, sq, retirement, borrower)
+        ordered(resident, handoff, commit, leave, freed)
+        ordered(gate, permit, issue, borrower, leave)
         if previous_borrower:
             ordered(previous_borrower, borrower)
         previous_borrower = borrower
