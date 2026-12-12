@@ -628,6 +628,13 @@ class DynInst : public ExecContext, public RefCounted
     {
         return isDasicsSave() ? &staticInst->srcRegIdx(0) : nullptr;
     }
+    RegVal
+    dasicsSaveOperand() override
+    {
+        assert(isDasicsSave() && sqIt.dereferenceable() &&
+               sqIt->instruction().get() == this);
+        return sqIt->dasicsSaveOperand();
+    }
     void
     setDasicsSave()
     {

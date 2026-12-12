@@ -52,6 +52,7 @@
 #include "base/flags.hh"
 #include "base/statistics.hh"
 #include "base/types.hh"
+#include "config/use_dasics.hh"
 #include "cpu/inst_seq.hh"
 #include "cpu/utils.hh"
 #include "dyn_inst_ptr.hh"
@@ -285,7 +286,7 @@ class LSQRequest : public BaseMMU::Translation, public Packet::SenderState
     { req()->setContext(context_id); }
 
     const DynInstPtr &
-    instruction()
+    instruction() const
     { return _inst; }
 
     bool
@@ -364,7 +365,7 @@ class LSQRequest : public BaseMMU::Translation, public Packet::SenderState
      * but the translation is still going on and the LSQEntry was freed.
      */
     bool
-    isReleased()
+    isReleased() const
     {
         return flags.isSet(Flag::LSQEntryFreed) ||
                flags.isSet(Flag::Discarded);
@@ -729,7 +730,8 @@ class LSQ
     /**
      * Squash instructions from a thread until the specified sequence number.
      */
-    void squash(const InstSeqNum &squashed_num, ThreadID tid);
+    void squash(const InstSeqNum &squashed_num, ThreadID tid,
+                bool branch_mispredict);
 
     /** Returns whether or not there was a memory ordering violation. */
     bool violation();
@@ -837,6 +839,10 @@ class LSQ
      * to memory.
      */
     bool hasStoresToWB(ThreadID tid);
+
+#if USE_DASICS
+    bool hasRetainedDasicsSave(ThreadID tid) const;
+#endif
 
     /** Returns the number of stores a specific thread has to write back. */
     int numStoresToWB(ThreadID tid);

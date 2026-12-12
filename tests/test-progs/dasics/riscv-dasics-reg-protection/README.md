@@ -192,6 +192,8 @@ make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=fpr-fma-fre
 
 同时耗尽两个物理寄存器池的回归使用一个阻塞退休的加载和相互独立的整数、浮点目的写。
 检查器按动态 SAVE 序号核对预订、放行和恢复，并检查同一池及跨池的 SAVE 在 ROB 内重叠。
+默认不限额的混合用例还检查延迟翻译：每条 SAVE 首次读取旧物理号时把原始位锁存在
+自己的 SQ 项，翻译重试直接使用相同数据。借用者仍须等对应 SAVE 退休后才能发射。
 
 ```bash
 make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=concurrent

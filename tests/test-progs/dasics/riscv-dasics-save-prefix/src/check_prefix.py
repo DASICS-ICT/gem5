@@ -19,6 +19,7 @@ from prefix_trace import (
     require,
     rob_squash_window,
 )
+from save_capture import check_save_data
 
 
 def check_trace(events):
@@ -114,6 +115,16 @@ def check_trace(events):
         branch.start(),
     )
     owner_squash = check_pair_squash(events, branch, pc, save, owner)
+    from check_retain_squash import check_retained_write
+
+    check_retained_write(
+        events,
+        "PRF",
+        save,
+        hex(symbols["prefix_save_address"]),
+        hex(symbols["prefix_caller_value"]),
+        branch,
+    )
 
     undo = find(
         rf"PRF borrow-undo tid=0 sn={owner} arch={arch} phys={phys} "
@@ -147,7 +158,8 @@ def check_trace(events):
     print(
         f"tid=0 branch={boundary} SAVE={save} owner={owner} pc={pc} "
         f"borrowed s0/P{phys} for x{arch}, retried at {retry[1]} after "
-        f"injection at {tick}. Both squashed. Guest checks passed."
+        f"injection at {tick}. Both squashed; captured spill persisted. "
+        "Guest checks passed."
     )
 
 
@@ -854,16 +866,8 @@ def check_save_bounds(
     pc, one, retired = events.pc, events.one, events.retired
     save, owner, held = inject.group(1, 2, 3)
     caller, slot = pc("caller_value"), pc("save_address")
-    # Follow the execution attempt that populated this exact SQ entry.
-    captured = one(
-        rf"Executing store PC \({borrower_pc}=>\S+ \[sn:{save}\]\n"
-        rf"{REG_READ} {held}, has data {caller}\n"
-        rf"[^\n]*Doing write to store idx \d+, addr {slot} "
-        rf"\| storeHead:\d+ \[sn:{save}\]\n[^\n]*?(?=PRF save-sq )"
-    )
-    require(
-        captured.end() == sq.start(),
-        "SAVE source and SQ data came from different execution attempts",
+    check_save_data(
+        events, "PRF", save, held, borrower_pc, int(slot, 0), int(caller, 0)
     )
     index = (
         int(borrower_pc, 16) - events.symbols["prefix_pressure_begin"]
@@ -874,7 +878,7 @@ def check_save_bounds(
         rf"\[tid:0\] \[sn:{owner}\]\.\n"
         rf"[^\n]*RegFile: Setting int register {held} to {owner_value:#x}\b"
     )
-    ordered(inject, captured, sq, issue, owner_write, owner_retire, leave)
+    ordered(inject, sq, issue, owner_write, owner_retire, leave)
     require(
         "Fault (DASICS check," not in events.text
         and events.symbols["trusted_start"]
@@ -1400,6 +1404,7 @@ def main():
             "concurrent",
             "squash",
             "retire",
+            "retain-squash",
             "load",
             "sequential-calls",
             "load-squash",
@@ -1436,6 +1441,11 @@ def main():
     parser.add_argument("--outdir", type=Path)
     parser.add_argument("--trace", type=Path, help="check an existing trace")
     parser.add_argument(
+        "--require-save-capture",
+        action="store_true",
+        help="require first-read and replay evidence when checking an archived trace",
+    )
+    parser.add_argument(
         "--limit-regression",
         choices=("mix", "branch", "fault", "fault-pair4"),
         help="require the directed witnesses for a concurrent matrix guest",
@@ -1448,6 +1458,20 @@ def main():
         help="limit pending GPR and FPR borrows per thread (0 is unlimited)",
     )
     args = parser.parse_intermixed_args()
+    if args.require_save_capture and args.case not in (
+        "concurrent",
+        "bounds",
+        "bounds-s1",
+        "gpr",
+        "gpr-t0",
+        "fpr",
+        "fpr-save-squash",
+        "retain-squash",
+    ):
+        parser.error(
+            "--require-save-capture is unavailable for this SAVE case"
+        )
+    require_capture = args.trace is None or args.require_save_capture
     if args.limit_regression and args.case != "concurrent":
         parser.error("--limit-regression requires --case concurrent")
     if args.max_pending_borrows is not None and any(
@@ -1479,7 +1503,8 @@ def main():
         trace = args.outdir / "save-prefix.trace.gz"
         flags = "O3RegPressure,Rename,Commit,ROB,IQ,FreeList,LSQUnit"
         if (
-            bounds
+            args.case == "concurrent"
+            or bounds
             or dual
             or fp
             or args.case
@@ -1489,6 +1514,7 @@ def main():
                 "first-rmw",
                 "first-rmw-squash",
                 "leave-squash",
+                "retain-squash",
             )
         ):
             flags += ",IEW"
@@ -1548,7 +1574,11 @@ def main():
                 f"Unexpected dasicsMaxPendingBorrows in config.ini: {limits}",
             )
         check_concurrent(
-            trace, symbols, limits, regression=args.limit_regression
+            trace,
+            symbols,
+            limits,
+            regression=args.limit_regression,
+            require_capture=require_capture,
         )
         return 0
 
@@ -1654,7 +1684,11 @@ def main():
                     first, "Missing trusted entry for floating register probe"
                 )
                 events = RetirementTrace(
-                    first + stream.read(), symbols, fetch_stride, max_loads=3
+                    first + stream.read(),
+                    symbols,
+                    fetch_stride,
+                    max_loads=3,
+                    require_capture=require_capture,
                 )
                 if args.case == "fpr-fma-replay":
                     from check_fpr_replay import check_fpr_replay
@@ -1682,13 +1716,29 @@ def main():
                     first + stream.read(), symbols, fetch_stride, max_loads=2
                 )
                 check_dual(events, args.case)
+            elif args.case == "retain-squash":
+                from check_retain_squash import check_retain_squash
+
+                entry = f"with PC ({symbols['trusted_entry']:#x}=>"
+                first = next((line for line in stream if entry in line), "")
+                require(first, "Missing trusted U-mode entry")
+                events = RetirementTrace(
+                    first + stream.read(),
+                    symbols,
+                    fetch_stride,
+                    require_capture=True,
+                )
+                check_retain_squash(events)
             elif bounds:
                 # Keep U-mode setup, including the initial sentinel store.
                 entry = f"with PC ({symbols['trusted_entry']:#x}=>"
                 first = next((line for line in stream if entry in line), "")
                 require(first, "Missing trusted U-mode entry")
                 events = RetirementTrace(
-                    first + stream.read(), symbols, fetch_stride
+                    first + stream.read(),
+                    symbols,
+                    fetch_stride,
+                    require_capture=require_capture,
                 )
                 check_bounds_setup(events)
                 if denied_store:

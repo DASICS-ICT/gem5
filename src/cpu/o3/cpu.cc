@@ -1163,6 +1163,12 @@ CPU::addInst(const DynInstPtr &inst)
 }
 
 #if USE_DASICS
+bool
+CPU::hasOlderRobInst(ThreadID tid, InstSeqNum seq_num)
+{
+    return !rob.isEmpty(tid) && rob.readHeadInst(tid)->seqNum <= seq_num;
+}
+
 Addr
 CPU::dasicsContextSlotAddr(ThreadID tid, const RegId &arch_reg) const
 {

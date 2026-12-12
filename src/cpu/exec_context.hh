@@ -123,6 +123,13 @@ class ExecContext
         return nullptr;
     }
 
+    /** Read the SAVE operand, reusing its SQ payload on memory retries. */
+    virtual RegVal
+    dasicsSaveOperand()
+    {
+        panic("DASICS SAVE requires an O3 store queue entry");
+    }
+
     /** The saved virtual address carried by a Rename-generated LOAD. */
     virtual Addr
     dasicsLoadSlotAddr() const

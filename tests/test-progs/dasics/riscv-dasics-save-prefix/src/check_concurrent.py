@@ -6,9 +6,12 @@ import re
 from collections import Counter
 
 from prefix_trace import require
+from save_capture import SaveExecutions
 
 
-def check_concurrent(trace, symbols, limits=None, *, regression=None):
+def check_concurrent(
+    trace, symbols, limits=None, *, regression=None, require_capture=False
+):
     limits = (0, 0) if limits is None else tuple(limits)
     require(
         len(limits) == 2 and all(limit >= 0 for limit in limits),
@@ -17,6 +20,12 @@ def check_concurrent(trace, symbols, limits=None, *, regression=None):
     caps = dict(zip(("PRF", "FPR"), limits))
     event = re.compile(r": (PRF|FPR) ([\w-]+) (.*)$")
     rob_insert = re.compile(r"\[sn:(\d+)\] Inserting PC .* into ROB")
+    rob_squash = re.compile(
+        r"\[tid:0\] Squashing instruction PC \S+, seq num (\d+)\."
+    )
+    store_writeback = re.compile(
+        r"D-Cache: Writing back store idx:\d+ .* \[sn:(\d+)\]"
+    )
     history_retire = re.compile(
         r"\[tid:0\] Retiring rename of reg -?\d+ "
         r"\((integer|floating_point)\), \[sn:(\d+)\]"
@@ -30,6 +39,8 @@ def check_concurrent(trace, symbols, limits=None, *, regression=None):
     by_slot = {}
     results = {}
     guest_retired = set()
+    squashed = set()
+    written_stores = set()
     retired_sequences = {}
     reservation_peaks = Counter()
     blocked = set()
@@ -48,8 +59,20 @@ def check_concurrent(trace, symbols, limits=None, *, regression=None):
         )
         del reserved[key]
 
-    with gzip.open(trace, "rt") as stream:
+    executions = SaveExecutions()
+    opener = gzip.open if trace.suffix == ".gz" else open
+    with opener(trace, "rt") as stream:
         for order, line in enumerate(stream):
+            if "Squashing instruction PC " in line:
+                match = rob_squash.search(line)
+                require(match, f"Malformed ROB squash: {line.strip()}")
+                squashed.add(int(match[1]))
+            elif "D-Cache: Writing back store " in line:
+                match = store_writeback.search(line)
+                require(match, f"Malformed store writeback: {line.strip()}")
+                written_stores.add(int(match[1]))
+            if saves:
+                executions.observe(line, saves)
             if reserved and "Retiring rename of reg" in line:
                 match = history_retire.search(line)
                 if match and (owner := int(match[2])) in owners:
@@ -131,7 +154,11 @@ def check_concurrent(trace, symbols, limits=None, *, regression=None):
                 )
                 blocked.add(bank)
             elif kind == "save-sq":
+                require("sq" not in saves[sn], f"SAVE {sn} published twice")
                 saves[sn]["sq"] = (f["va"], f["data"])
+            elif kind in ("save-retain", "save-send", "save-complete"):
+                require(kind not in saves[sn], f"Duplicate {kind} for {sn}")
+                saves[sn][kind] = order
             elif kind in ("save-retire", "save-cancel"):
                 record = saves[sn]
                 require(record["key"][0] == bank, "SAVE bank changed")
@@ -195,6 +222,30 @@ def check_concurrent(trace, symbols, limits=None, *, regression=None):
                 )
                 record["restored"] = True
 
+    wrong_path_stores = (written_stores & squashed) - saves.keys()
+    require(
+        not wrong_path_stores,
+        f"Squashed ordinary stores reached writeback: {sorted(wrong_path_stores)}",
+    )
+    uncaptured = [
+        sn
+        for sn, record in saves.items()
+        if "save-cancel" in record and not executions.attempts.get(sn)
+    ]
+    for sn in uncaptured:
+        record = saves[sn]
+        require(
+            not any(
+                key in record
+                for key in ("sq", "save-retain", "save-send", "save-complete")
+            )
+            and sn not in written_stores
+            and not record["issue"],
+            f"Uncaptured canceled SAVE {sn} retained data or wrote memory",
+        )
+    if require_capture and not any(limits) and "prefix_branch" in symbols:
+        require(uncaptured, "Missing uncaptured canceled SAVE control")
+        print(f"Uncaptured canceled SAVEs did not write: {uncaptured}")
     require(
         symbols["prefix_pass"] in guest_retired, "Guest value checks failed"
     )
@@ -202,6 +253,36 @@ def check_concurrent(trace, symbols, limits=None, *, regression=None):
         not reserved and not by_slot,
         "Reservation or saved caller value remains",
     )
+    require(
+        executions.staged or not require_capture,
+        "Trace lacks required SAVE capture/reuse events",
+    )
+    if executions.staged:
+        witnesses = Counter()
+        for sn, record in saves.items():
+            bank, phys = record["key"]
+            if executions.check(
+                sn, bank, phys, record["pc"], record.get("sq")
+            ):
+                if record.get("restored") and record["issue"]:
+                    witnesses[bank] += 1
+        if (
+            not any(limits)
+            and "prefix_branch" not in symbols
+            and "prefix_fault" not in symbols
+        ):
+            require(
+                all(witnesses[bank] for bank in caps),
+                f"Missing GPR/FPR SAVE with restored retry: {witnesses}",
+            )
+        print(
+            "Delayed SAVE retries with one PRF read, matching SQ/LOAD bits "
+            f"and borrower issue after retirement: {dict(witnesses)}"
+        )
+    else:
+        print(
+            "Archived trace lacks capture/reuse events; SAVE read counts unchecked."
+        )
     lifetimes = []
     for sn, record in saves.items():
         if "save-retire" in record:

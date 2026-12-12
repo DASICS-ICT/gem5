@@ -69,6 +69,7 @@
 #include "sim/cur_tick.hh"
 #include "sim/eventq.hh"
 #include "sim/faults.hh"
+#include "sim/system.hh"
 
 namespace gem5
 {
@@ -190,6 +191,14 @@ LSQUnit::completeDataAccess(PacketPtr pkt)
     }
 
     assert(!cpu->switchedOut());
+#if USE_DASICS
+    if (inst->isSquashed() && ownsCapturedDasicsSave(request) &&
+        storeQueue[inst->sqIdx].retainedSave()) {
+        assert(inst->isStore() && !request->needWBToRegister());
+        completeStore(inst->sqIt, "dasics_save_response");
+        return;
+    }
+#endif
     if (!inst->isSquashed()) {
         if (request->needWBToRegister()) {
             // Only loads, store conditionals and atomics perform the writeback
@@ -855,7 +864,15 @@ LSQUnit::commitStores(InstSeqNum &youngest_inst)
 
     /* Forward iterate the store queue (age order). */
     for (auto& x : storeQueue) {
-        assert(x.valid());
+        if (!x.valid()) {
+            continue;
+        }
+#if USE_DASICS
+        // A canceled SAVE does not acquire architectural commit permission.
+        if (x.retainedSave()) {
+            continue;
+        }
+#endif
         // Mark any stores that are now committed and have not yet
         // been marked as able to write back.
         if (!x.canWB()) {
@@ -875,6 +892,144 @@ LSQUnit::commitStores(InstSeqNum &youngest_inst)
 }
 
 void
+LSQUnit::advanceStoreWB()
+{
+    if (storeWBIt < storeQueue.begin()) {
+        storeWBIt = storeQueue.begin();
+    }
+    if (storeWBIt > storeQueue.end()) {
+        storeWBIt = storeQueue.end();
+    }
+    while (storeWBIt.dereferenceable() && !storeWBIt->valid()) {
+        ++storeWBIt;
+    }
+}
+
+void
+LSQUnit::reclaimStoreEntries()
+{
+    bool reclaimed = false;
+    while (!storeQueue.empty() &&
+           (!storeQueue.front().valid() || storeQueue.front().completed())) {
+        storeQueue.front().clear();
+        storeQueue.pop_front();
+        reclaimed = true;
+    }
+    if (reclaimed) {
+        iewStage->updateLSQNextCycle = true;
+    }
+}
+
+bool
+LSQUnit::willWB()
+{
+    advanceStoreWB();
+#if USE_DASICS
+    // Once translation finishes, keep IEW active until older ROB entries
+    // retire. Waiting translation itself is woken by its callback.
+    for (auto &entry : storeQueue) {
+        if (entry.valid() && entry.retainedSave() && !entry.canWB() &&
+            entry.hasRequest() && entry.request()->isTranslationComplete()) {
+            return true;
+        }
+    }
+#endif
+    return storeWBIt.dereferenceable() && storeWBIt->canWB() &&
+           !storeWBIt->completed() && !isStoreBlocked;
+}
+
+#if USE_DASICS
+bool
+LSQUnit::hasRetainedDasicsSave() const
+{
+    for (const auto &entry : storeQueue) {
+        if (entry.valid() && entry.retainedSave() && !entry.completed()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool
+LSQUnit::ownsCapturedDasicsSave(const LSQRequest *request) const
+{
+    const auto &inst = request->instruction();
+    if (!storeQueue.isValidIdx(inst->sqIdx)) {
+        return false;
+    }
+    const auto &entry = storeQueue[inst->sqIdx];
+    return entry.valid() && entry.instruction() == inst &&
+           entry.hasCapturedData() && entry.request() == request;
+}
+
+void
+LSQUnit::prepareRetainedDasicsSaves()
+{
+    for (auto it = storeQueue.begin(); it != storeQueue.end(); ++it) {
+        if (!it->valid() || !it->retainedSave() || it->completed()) {
+            continue;
+        }
+
+        const auto inst = it->instruction();
+        auto *request = it->request();
+        assert(request && !request->isSplit());
+        if (request->isSent()) {
+            continue;
+        }
+
+        // A canceled borrower still owns its original physical register.
+        // Faulted or invalidated backup requests can therefore be dropped.
+        if (request->hasStaleTranslation() ||
+            (request->isTranslationComplete() &&
+             (!request->isMemAccessRequired() || inst->getFault() != NoFault ||
+              inst->memAccessFault != NoFault ||
+              request->req()->isLocalAccess() ||
+              request->req()->isUncacheable() ||
+              request->req()->isStrictlyOrdered() ||
+              !cpu->system->isMemAddr(request->req()->getPaddr()) ||
+              request->getVaddr() !=
+                  cpu->dasicsContextSlotAddr(lsqID, inst->srcRegIdx(0))))) {
+            DPRINTF(O3RegPressure,
+                    "%s save-retain-drop tid=%u sn=%llu sq=%d\n",
+                    UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
+                    inst->threadNumber, inst->seqNum, inst->sqIdx);
+            if (it->canWB()) {
+                --storesToWB;
+            }
+            if (it == storeWBIt) {
+                isStoreBlocked = false;
+            }
+            it->clear();
+            cpu->activityThisCycle();
+            iewStage->updateLSQNextCycle = true;
+            continue;
+        }
+
+        if (it->canWB() || !request->isTranslationComplete() ||
+            cpu->hasOlderRobInst(lsqID, inst->seqNum)) {
+            continue;
+        }
+
+        // Populate address metadata from the original request. The source
+        // operand remains the latched SQ value and is never executed again.
+        DPRINTF(O3RegPressure, "%s save-retain-ready tid=%u sn=%llu sq=%d\n",
+                UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
+                inst->threadNumber, inst->seqNum, inst->sqIdx);
+        if (it->size() == 0) {
+            inst->effAddr = request->getVaddr();
+            inst->effSize = request->_size;
+            inst->effAddrValid(true);
+            write(request, nullptr, inst->sqIdx);
+        }
+        it->canWB() = true;
+        ++storesToWB;
+    }
+    reclaimStoreEntries();
+    advanceStoreWB();
+}
+#endif
+
+void
 LSQUnit::writebackBlockedStore()
 {
     assert(isStoreBlocked);
@@ -887,17 +1042,22 @@ LSQUnit::writebackBlockedStore()
 void
 LSQUnit::writebackStores()
 {
+#if USE_DASICS
+    prepareRetainedDasicsSaves();
+#endif
+    advanceStoreWB();
     if (isStoreBlocked) {
         DPRINTF(LSQUnit, "Writing back  blocked store\n");
         writebackBlockedStore();
     }
 
-    while (storesToWB > 0 &&
-           storeWBIt.dereferenceable() &&
-           storeWBIt->valid() &&
-           storeWBIt->canWB() &&
-           ((!needsTSO) || (!storeInFlight)) &&
+    while (storesToWB > 0 && ((!needsTSO) || (!storeInFlight)) &&
            lsq->cachePortAvailable(false)) {
+
+        advanceStoreWB();
+        if (!storeWBIt.dereferenceable() || !storeWBIt->canWB()) {
+            break;
+        }
 
         if (isStoreBlocked) {
             DPRINTF(LSQUnit, "Unable to write back any more stores, cache"
@@ -1017,7 +1177,8 @@ LSQUnit::writebackStores()
 }
 
 void
-LSQUnit::squash(const InstSeqNum &squashed_num)
+LSQUnit::squash(const InstSeqNum &squashed_num,
+                [[maybe_unused]] bool branch_mispredict)
 {
     DPRINTF(LSQUnit, "Squashing until [sn:%lli]!"
             "(Loads:%i Stores:%i)\n", squashed_num, loadQueue.size(),
@@ -1099,38 +1260,96 @@ LSQUnit::squash(const InstSeqNum &squashed_num)
         memDepViolator = NULL;
     }
 
-    while (storeQueue.size() != 0 &&
-           storeQueue.back().instruction()->seqNum > squashed_num) {
-        // Instructions marked as can WB are already committed.
-        if (storeQueue.back().canWB()) {
+#if USE_DASICS
+    // A non-branch redirect can change the translation context. Let any
+    // already-sent backup drain, and discard the rest before publication.
+    if (!branch_mispredict) {
+        for (auto &entry : storeQueue) {
+            if (entry.valid() && entry.retainedSave() && !entry.completed() &&
+                !entry.request()->isSent()) {
+                entry.request()->markAsStaleTranslation();
+            }
+        }
+    }
+#endif
+    auto store_it = storeQueue.end();
+    while (store_it != storeQueue.begin()) {
+        --store_it;
+        if (!store_it->valid()) {
+            continue;
+        }
+        const auto inst = store_it->instruction();
+        if (inst->seqNum <= squashed_num) {
             break;
         }
 
-        DPRINTF(LSQUnit,"Store Instruction PC %s squashed, "
+        // Instructions marked as can WB are already committed.
+        if (store_it->canWB()
+#if USE_DASICS
+            && !store_it->retainedSave()
+#endif
+        ) {
+            break;
+        }
+
+        DPRINTF(LSQUnit,
+                "Store Instruction PC %s squashed, "
                 "idx:%i [sn:%lli]\n",
-                storeQueue.back().instruction()->pcState(),
-                storeQueue.tail(), storeQueue.back().instruction()->seqNum);
+                inst->pcState(), store_it.idx(), inst->seqNum);
 
         // I don't think this can happen.  It should have been cleared
         // by the stalling load.
-        if (isStalled() &&
-            storeQueue.back().instruction()->seqNum == stallingStoreIsn) {
+        if (isStalled() && inst->seqNum == stallingStoreIsn) {
             panic("Is stalled should have been cleared by stalling load!\n");
             stalled = false;
             stallingStoreIsn = 0;
         }
 
         // Clear the smart pointer to make sure it is decremented.
-        storeQueue.back().instruction()->setSquashed();
+        inst->setSquashed();
+
+#if USE_DASICS
+        if (store_it->retainedSave()) {
+            continue;
+        }
+        if (inst->isDasicsSave()) {
+            if (branch_mispredict && !inst->inHtmTransactionalState() &&
+                store_it->hasCapturedData() && store_it->hasRequest() &&
+                !store_it->request()->isSplit() &&
+                !store_it->request()->isReleased()) {
+                if (!store_it->retainedSave()) {
+                    store_it->retainedSave() = true;
+                    DPRINTF(
+                        O3RegPressure,
+                        "%s save-retain tid=%u sn=%llu sq=%d "
+                        "translated=%u\n",
+                        UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
+                        inst->threadNumber, inst->seqNum, inst->sqIdx,
+                        store_it->request()->isTranslationComplete());
+                }
+                continue;
+            }
+            DPRINTF(O3RegPressure,
+                    "%s save-discard tid=%u sn=%llu sq=%d captured=%u\n",
+                    UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
+                    inst->threadNumber, inst->seqNum, inst->sqIdx,
+                    store_it->hasCapturedData());
+        }
+#endif
 
         // Must delete request now that it wasn't handed off to
         // memory.  This is quite ugly.  @todo: Figure out the proper
         // place to really handle request deletes.
-        storeQueue.back().clear();
-
-        storeQueue.pop_back();
+        store_it->clear();
         ++stats.squashedStores;
     }
+    // A retained request pins its original slot. Only the contiguous dead
+    // suffix can be removed; interior holes remain until head reclamation.
+    while (!storeQueue.empty() && !storeQueue.back().valid()) {
+        storeQueue.pop_back();
+    }
+    reclaimStoreEntries();
+    advanceStoreWB();
     stats.sqAvgOccupancy = queueOccupancy(storeQueue);
 }
 
@@ -1144,6 +1363,20 @@ LSQUnit::getLatestHtmUid() const
 void
 LSQUnit::storePostSend()
 {
+#if USE_DASICS
+    const auto inst = storeWBIt->instruction();
+    if (inst->isDasicsSave()) {
+        uint64_t word;
+        memcpy(&word, storeWBIt->data(), sizeof(word));
+        DPRINTF(O3RegPressure,
+                "%s save-send tid=%u sn=%llu sq=%d addr=%#x data=%#x "
+                "retained=%u\n",
+                UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
+                inst->threadNumber, inst->seqNum, inst->sqIdx,
+                storeWBIt->request()->req()->getPaddr(), letoh(word),
+                storeWBIt->retainedSave());
+    }
+#endif
     if (isStalled() &&
         storeWBIt->instruction()->seqNum == stallingStoreIsn) {
         DPRINTF(LSQUnit, "Unstalling, stalling store [sn:%lli] "
@@ -1160,7 +1393,7 @@ LSQUnit::storePostSend()
         // verify the value in memory for stores.
         storeWBIt->instruction()->setCompleted();
 
-        if (cpu->checker) {
+        if (cpu->checker && !storeWBIt->instruction()->isSquashed()) {
             cpu->checker->verify(storeWBIt->instruction());
         }
     }
@@ -1251,6 +1484,7 @@ LSQUnit::completeStore(typename StoreQueue::iterator store_idx,
                        const char *reason)
 {
     assert(store_idx->valid());
+    assert(store_idx->canWB() && !store_idx->completed());
     store_idx->completed() = true;
     --storesToWB;
     // A bit conservative because a store completion may not free up entries,
@@ -1262,15 +1496,16 @@ LSQUnit::completeStore(typename StoreQueue::iterator store_idx,
     /* We 'need' a copy here because we may clear the entry from the
      * store queue. */
     DynInstPtr store_inst = store_idx->instruction();
-    if (store_idx == storeQueue.begin()) {
-        do {
-            storeQueue.front().clear();
-            storeQueue.pop_front();
-        } while (storeQueue.front().completed() &&
-                 !storeQueue.empty());
-
-        iewStage->updateLSQNextCycle = true;
+#if USE_DASICS
+    if (store_inst->isDasicsSave()) {
+        DPRINTF(O3RegPressure,
+                "%s save-complete tid=%u sn=%llu sq=%d retained=%u\n",
+                UnifiedRenameMap::dasicsTraceBank(store_inst->srcRegIdx(0)),
+                store_inst->threadNumber, store_inst->seqNum,
+                store_inst->sqIdx, store_idx->retainedSave());
     }
+#endif
+    reclaimStoreEntries();
 
     stats.sqAvgOccupancy = queueOccupancy(storeQueue);
 
@@ -1302,7 +1537,8 @@ LSQUnit::completeStore(typename StoreQueue::iterator store_idx,
     // Store conditionals cannot be sent to the checker yet, they have
     // to update the misc registers first which should take place
     // when they commit
-    if (cpu->checker &&  !store_inst->isStoreConditional()) {
+    if (cpu->checker && !store_inst->isStoreConditional() &&
+        !store_inst->isSquashed()) {
         cpu->checker->verify(store_inst);
     }
 }
@@ -1418,6 +1654,9 @@ LSQUnit::dumpInsts() const
     cprintf("Store queue: ");
 
     for (const auto& e: storeQueue) {
+        if (!e.valid()) {
+            continue;
+        }
         const DynInstPtr &inst(e.instruction());
         cprintf("%s.[sn:%llu] ", inst->pcState(), inst->seqNum);
     }
@@ -1506,12 +1745,20 @@ LSQUnit::read(LSQRequest *request, ssize_t load_idx)
 
     // Check the SQ for any previous stores that might lead to forwarding
     auto store_it = load_inst->sqIt;
-    assert (store_it >= storeWBIt);
+    // Canceled holes can move writeback beyond an older load's saved SQ
+    // boundary. Such a load has no unissued older stores to search.
     // End once we've reached the top of the LSQ
-    while (store_it != storeWBIt && !load_inst->isDataPrefetch()) {
+    while (store_it > storeWBIt && !load_inst->isDataPrefetch()) {
         // Move the index to one younger
         store_it--;
-        assert(store_it->valid());
+        if (!store_it->valid()) {
+            continue;
+        }
+#if USE_DASICS
+        if (store_it->retainedSave()) {
+            continue;
+        }
+#endif
         assert(store_it->instruction()->seqNum < load_inst->seqNum);
         int store_size = store_it->size();
 
@@ -1748,24 +1995,30 @@ LSQUnit::write(LSQRequest *request, uint8_t *data, ssize_t store_idx)
     storeQueue[store_idx].isAllZeros() = store_no_data;
     assert(size <= SQEntry::DataSize || store_no_data);
 
+#if USE_DASICS
+    const auto &store = storeQueue[store_idx].instruction();
+    if (store->isDasicsSave()) {
+        // Translation made this payload eligible for the normal store path.
+        assert(storeQueue[store_idx].hasCapturedData() &&
+               size == sizeof(uint64_t) && !store_no_data);
+        if (TRACING_ON && debug::O3RegPressure) {
+            uint64_t word;
+            memcpy(&word, storeQueue[store_idx].data(), sizeof(word));
+            DPRINTF(O3RegPressure,
+                    "%s save-sq tid=%u sn=%llu va=%#x data=%#x\n",
+                    UnifiedRenameMap::dasicsTraceBank(store->srcRegIdx(0)),
+                    store->threadNumber, store->seqNum,
+                    request->req()->getVaddr(), letoh(word));
+        }
+        return NoFault;
+    }
+#endif
+
     // copy data into the storeQueue only if the store request has valid data
     if (!(request->req()->getFlags() & Request::CACHE_BLOCK_ZERO) &&
         !request->req()->isCacheMaintenance() &&
         !request->req()->isAtomic())
         memcpy(storeQueue[store_idx].data(), data, size);
-
-#if USE_DASICS
-    const auto &store = storeQueue[store_idx].instruction();
-    if (TRACING_ON && debug::O3RegPressure && store->isDasicsSave()) {
-        uint64_t word;
-        assert(size == sizeof(word));
-        memcpy(&word, storeQueue[store_idx].data(), sizeof(word));
-        DPRINTF(O3RegPressure, "%s save-sq tid=%u sn=%llu va=%#x data=%#x\n",
-                UnifiedRenameMap::dasicsTraceBank(store->srcRegIdx(0)),
-                store->threadNumber, store->seqNum, request->req()->getVaddr(),
-                letoh(word));
-    }
-#endif
 
     // This function only writes the data to the store queue, so no fault
     // can happen here.
@@ -1822,6 +2075,30 @@ LSQEntry::set(const DynInstPtr &new_inst)
 SQEntry::SQEntry()
 { std::memset(_data, 0, DataSize); }
 
+#if USE_DASICS
+RegVal
+SQEntry::dasicsSaveOperand()
+{
+    const auto &inst = instruction();
+    assert(valid() && inst->isDasicsSave());
+    const bool reuse = dataCaptured;
+    RegVal word;
+    if (reuse) {
+        memcpy(&word, _data, sizeof(word));
+    } else {
+        word = htole(inst->getRegOperand(inst->staticInst.get(), 0));
+        memcpy(_data, &word, sizeof(word));
+        dataCaptured = true;
+    }
+    DPRINTFS(O3RegPressure, inst->cpu,
+             "%s save-%s tid=%u sn=%llu sq=%d data=%#x\n",
+             UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
+             reuse ? "reuse" : "capture", inst->threadNumber, inst->seqNum,
+             inst->sqIdx, letoh(word));
+    return letoh(word);
+}
+#endif
+
 void
 SQEntry::set(const DynInstPtr &inst)
 { LSQEntry::set(inst); }
@@ -1830,6 +2107,10 @@ void
 SQEntry::clear()
 {
     LSQEntry::clear();
+#if USE_DASICS
+    dataCaptured = false;
+    retainedDasicsSave = false;
+#endif
     _canWB = _completed = _committed = _isAllZeros = false;
 }
 

@@ -47,6 +47,7 @@
 #include "arch/generic/debugfaults.hh"
 #include "arch/generic/vec_reg.hh"
 #include "base/circular_queue.hh"
+#include "config/use_dasics.hh"
 #include "cpu/base.hh"
 #include "cpu/inst_seq.hh"
 #include "cpu/o3/comm.hh"
@@ -95,6 +96,11 @@ class LSQEntry
     LSQRequest *
     request()
     { return _request; }
+    const LSQRequest *
+    request() const
+    {
+        return _request;
+    }
     void
     setRequest(LSQRequest *r)
     { _request = r; }
@@ -123,6 +129,12 @@ class SQEntry : public LSQEntry
   private:
     /** The store data. */
     char _data[MaxDataBytes];
+#if USE_DASICS
+    // SAVE's source is latched independently of translation and forwarding.
+    bool dataCaptured = false;
+    // Squashing the borrower leaves this authorized backup owned by the SQ.
+    bool retainedDasicsSave = false;
+#endif
     /** Whether or not the store can writeback. */
     bool _canWB = false;
     /** Whether or not the store is committed. */
@@ -137,6 +149,24 @@ class SQEntry : public LSQEntry
 
   public:
     static constexpr size_t DataSize = sizeof(_data);
+#if USE_DASICS
+    RegVal dasicsSaveOperand();
+    bool
+    hasCapturedData() const
+    {
+        return dataCaptured;
+    }
+    bool &
+    retainedSave()
+    {
+        return retainedDasicsSave;
+    }
+    bool
+    retainedSave() const
+    {
+        return retainedDasicsSave;
+    }
+#endif
     /** Constructs an empty store queue entry. */
     SQEntry();
 
@@ -282,7 +312,7 @@ class LSQUnit
     void completeDataAccess(PacketPtr pkt);
 
     /** Squashes all instructions younger than a specific sequence number. */
-    void squash(const InstSeqNum &squashed_num);
+    void squash(const InstSeqNum &squashed_num, bool branch_mispredict);
 
     /** Returns if there is a memory ordering violation. Value is reset upon
      * call to getMemDepViolator().
@@ -362,15 +392,12 @@ class LSQUnit
     int numStoresToWB() { return storesToWB; }
 
     /** Returns if the LSQ unit will writeback on this cycle. */
-    bool
-    willWB()
-    {
-        return storeWBIt.dereferenceable() &&
-                        storeWBIt->valid() &&
-                        storeWBIt->canWB() &&
-                        !storeWBIt->completed() &&
-                        !isStoreBlocked;
-    }
+    bool willWB();
+
+#if USE_DASICS
+    bool hasRetainedDasicsSave() const;
+    bool ownsCapturedDasicsSave(const LSQRequest *request) const;
+#endif
 
     /** Handles doing the retry. */
     void recvRetry();
@@ -392,6 +419,17 @@ class LSQUnit
 
     /** Handles completing the send of a store to memory. */
     void storePostSend();
+
+    /** Reclaim completed stores and canceled holes at the queue head. */
+    void reclaimStoreEntries();
+
+    /** Skip canceled slots without moving any live request's SQ index. */
+    void advanceStoreWB();
+
+#if USE_DASICS
+    /** Consume completed translation without executing a squashed SAVE. */
+    void prepareRetainedDasicsSaves();
+#endif
 
   public:
     /** Attempts to send a packet to the cache.

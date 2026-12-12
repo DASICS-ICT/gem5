@@ -13,7 +13,16 @@ def require(condition, message):
 
 
 class RetirementTrace:
-    def __init__(self, text, symbols, fetch_stride, *, max_loads=1):
+    def __init__(
+        self,
+        text,
+        symbols,
+        fetch_stride,
+        *,
+        max_loads=1,
+        require_capture=False,
+    ):
+        self.require_capture = require_capture
         self.text = text
         self.symbols = symbols
         self.fetch_stride = fetch_stride

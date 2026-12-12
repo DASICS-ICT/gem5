@@ -44,8 +44,9 @@ prefix_writes_end:
     .word   0x0000500b              /* leave */
     li      t2, prefix_caller_value
     bne     s0, t2, .Lbad
+    fence   rw, rw
     ld      t1, CTX_GPR(8)(t0)
-    li      t2, 0x55
+    li      t2, prefix_caller_value
     bne     t1, t2, .Lbad
     .globl prefix_pass
 prefix_pass:

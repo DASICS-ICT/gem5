@@ -458,7 +458,9 @@ IEW::squash(ThreadID tid)
     instQueue.squash(tid);
 
     // Tell the LDSTQ to start squashing.
-    ldstQueue.squash(fromCommit->commitInfo[tid].doneSeqNum, tid);
+    const auto &squash_info = fromCommit->commitInfo[tid];
+    ldstQueue.squash(squash_info.doneSeqNum, tid,
+                     static_cast<bool>(squash_info.mispredictInst));
     updatedQueues = true;
 
     // Clear the skid buffer in case it has any data in it.
@@ -758,6 +760,13 @@ IEW::checkStall(ThreadID tid)
         DPRINTF(IEW,"[tid:%i] Stall: IQ  is full.\n",tid);
         ret_val = true;
     }
+#if USE_DASICS
+    // Older instructions already dispatched before the retained SAVE may
+    // drain. Hold the redirected path until the old frame writes complete.
+    if (ldstQueue.hasRetainedDasicsSave(tid)) {
+        ret_val = true;
+    }
+#endif
 
     return ret_val;
 }

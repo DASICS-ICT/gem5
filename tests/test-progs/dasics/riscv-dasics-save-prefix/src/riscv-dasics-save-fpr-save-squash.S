@@ -33,9 +33,10 @@ prefix_first_read:
     li      t0, prefix_caller_value
 prefix_verify_result:
     bne     t3, t0, .Lbad
+    fence   rw, rw
 prefix_check_slot:
     ld      t3, 0(a5)
-    li      t0, prefix_slot_sentinel
+    li      t0, prefix_caller_value
 prefix_verify_slot:
     bne     t3, t0, .Lbad
     bnez    a4, .Lbad

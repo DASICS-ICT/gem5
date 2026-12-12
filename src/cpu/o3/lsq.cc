@@ -68,6 +68,7 @@
 #include "debug/Fetch.hh"
 #include "debug/HtmCpu.hh"
 #include "debug/LSQ.hh"
+#include "debug/O3RegPressure.hh"
 #include "debug/Writeback.hh"
 #include "enums/SMTQueuePolicy.hh"
 #include "mem/packet.hh"
@@ -338,8 +339,11 @@ LSQ::writebackStores()
 }
 
 void
-LSQ::squash(const InstSeqNum &squashed_num, ThreadID tid)
-{ thread.at(tid)->squash(squashed_num); }
+LSQ::squash(const InstSeqNum &squashed_num, ThreadID tid,
+            bool branch_mispredict)
+{
+    thread.at(tid)->squash(squashed_num, branch_mispredict);
+}
 
 bool
 LSQ::violation()
@@ -729,6 +733,14 @@ bool
 LSQ::hasStoresToWB(ThreadID tid)
 { return thread.at(tid)->hasStoresToWB(); }
 
+#if USE_DASICS
+bool
+LSQ::hasRetainedDasicsSave(ThreadID tid) const
+{
+    return thread.at(tid)->hasRetainedDasicsSave();
+}
+#endif
+
 int
 LSQ::numStoresToWB(ThreadID tid)
 { return thread.at(tid)->numStoresToWB(); }
@@ -877,7 +889,7 @@ SingleDataRequest::finish(const Fault &fault, const RequestPtr &request,
     numTranslatedFragments = 1;
     /* If the instruction has been squahsed, let the request know
      * as it may have to self-destruct. */
-    if (_inst->isSquashed()) {
+    if (squashed()) {
         squashTranslation();
     } else {
         _inst->strictlyOrdered(request->isStrictlyOrdered());
@@ -897,6 +909,17 @@ SingleDataRequest::finish(const Fault &fault, const RequestPtr &request,
 
         LSQRequest::_inst->fault = fault;
         LSQRequest::_inst->translationCompleted(true);
+#if USE_DASICS
+        if (_inst->isSquashed()) {
+            // The SQ must consume this result without reissuing the SAVE.
+            DPRINTF(O3RegPressure,
+                    "save-retain-translation tid=%u sn=%llu va=%#x "
+                    "fault=%s\n",
+                    _inst->threadNumber, _inst->seqNum, request->getVaddr(),
+                    fault == NoFault ? "none" : fault->name());
+            _inst->cpu->wakeCPU("dasics_save_translation");
+        }
+#endif
     }
 }
 
@@ -1119,7 +1142,20 @@ LSQRequest::install()
 
 bool
 LSQRequest::squashed() const
-{ return _inst->isSquashed(); }
+{
+    if (!_inst->isSquashed()) {
+        return false;
+    }
+#if USE_DASICS
+    // A captured SAVE can outlive its ROB instruction. Preserve its walk
+    // only while the original SQ entry still owns this specific request.
+    if (_inst->isDasicsSave() && !isLoad() && !isSplit() && !isReleased() &&
+        _port.ownsCapturedDasicsSave(this)) {
+        return false;
+    }
+#endif
+    return true;
+}
 
 void
 LSQRequest::addReq(Addr addr, unsigned size,

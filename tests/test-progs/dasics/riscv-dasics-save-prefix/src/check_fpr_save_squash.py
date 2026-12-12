@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Verify a wrong-path floating spill up to its SQ write and rollback."""
+"""Verify a captured floating spill survives its owner's rollback."""
 
 import re
 
@@ -7,10 +7,12 @@ from check_prefix import (
     check_pair_squash,
     check_readback,
 )
+from check_retain_squash import check_retained_write
 from prefix_trace import (
     ordered,
     require,
 )
+from save_capture import check_save_data
 
 
 def check_fpr_save_squash(events):
@@ -62,13 +64,9 @@ def check_fpr_save_squash(events):
     dest_before = borrow[1]
     require(dest_before != held, "Borrow did not replace the owner's mapping")
     ready = one(rf"FPR borrow-wait tid=0 owner={owner} operands_ready=1\b")
-    # Even a SAVE that executed and wrote its store-queue entry must roll back.
-    sq = one(
-        rf"Executing store PC \({owner_pc}=>\S+ \[sn:{save}\]\n"
-        rf"[^\n]*RegFile: Access to float register {held} has data {caller}\n"
-        rf"[^\n]*Doing write to store idx \d+, addr {slot} "
-        rf"\| storeHead:\d+ \[sn:{save}\]\n"
-        rf"[^\n]*FPR save-sq tid=0 sn={save} va={slot} data={caller}\b"
+    # The speculative owner rolls back; captured authorized spill bits persist.
+    sq = check_save_data(
+        events, "FPR", save, held, owner_pc, int(slot, 0), int(caller, 0)
     )
     rob = [
         one(
@@ -84,14 +82,16 @@ def check_fpr_save_squash(events):
     ordered(inject, *rob, branch)
     ordered(inject, sq, branch)
     check_pair_squash(events, branch, owner_pc, save, owner)
+    check_retained_write(events, "FPR", save, slot, caller, branch)
     require(
         not re.search(
             rf"Issuing instruction PC \S+ \[sn:{owner}\]|"
+            rf"FPR borrow-issue tid=0 owner={owner}\b|"
             rf"FPR (?:save-retire|save-resident) tid=0 sn={save}\b|"
             rf"FPR borrow-release tid=0 save={save}\b",
             events.text,
         ),
-        "Wrong-path SAVE completed or the borrower issued",
+        "Wrong-path SAVE retired or the borrower issued",
     )
     undo = one(
         rf"FPR borrow-undo tid=0 sn={owner} arch={borrow_arch} phys={held} "
@@ -126,7 +126,26 @@ def check_fpr_save_squash(events):
             rf"[^\n]*RegFile: Access to float register {reg} has data {value}\n"
             rf"[^\n]*RegFile: Setting int register \d+ to {value}\b"
         )
-    check_readback(events, "slot", slot, pc("slot_sentinel"))
+    # An ordinary store could write the expected value and escape readback.
+    # The trusted initializer is the only guest store allowed at this slot.
+    slot_writers = re.findall(
+        rf"D-Cache: Writing back store idx:\d+ PC:\S+ to Addr:{slot}, "
+        rf"data:\S+ \[sn:(\d+)\]",
+        events.text,
+    )
+    guest_writers = {
+        sn for sn in slot_writers if int(sn) % events.fetch_stride == 0
+    }
+    require(
+        guest_writers == {retired("init_slot")[1]},
+        f"Unexpected ordinary store writing protected slot {slot}: "
+        f"{sorted(guest_writers)}",
+    )
+    require(
+        slot_writers.count(save) == 1,
+        "The retained floating SAVE did not write its slot exactly once",
+    )
+    check_readback(events, "slot", slot, caller)
     ordered(
         retired("check_callee"),
         leave,
@@ -137,5 +156,5 @@ def check_fpr_save_squash(events):
     print(
         f"Branch {branch[1]} squashed SAVE {save} and borrower {owner}. "
         f"B kept FP P{b_map}; LEAVE restored A's {caller} on FP P{held}. "
-        f"The slot retained {pc('slot_sentinel')}."
+        f"The retained SAVE wrote {caller} to its trusted slot once."
     )

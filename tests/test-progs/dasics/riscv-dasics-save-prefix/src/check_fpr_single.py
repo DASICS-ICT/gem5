@@ -8,6 +8,7 @@ from prefix_trace import (
     ordered,
     require,
 )
+from save_capture import check_save_data
 
 
 def check_fpr_single(events):
@@ -53,12 +54,8 @@ def check_fpr_single(events):
         rf"arch={events.symbols['prefix_pressure_reg']} old=\d+ new={held} "
         rf"gen={saved.generation}\b"
     )
-    captured = one(
-        rf"Executing store PC \({borrow[1]}=>\S+ \[sn:{saved.sn}\]\n"
-        rf"{float_read}{held} has data {caller:#x}\n"
-        rf"[^\n]*Doing write to store idx \d+, addr {slot:#x} "
-        rf"\| storeHead:\d+ \[sn:{saved.sn}\]\n"
-        rf"[^\n]*FPR save-sq tid=0 sn={saved.sn} va={slot:#x} data={caller:#x}\b"
+    captured = check_save_data(
+        events, "FPR", saved.sn, held, borrow[1], slot, caller
     )
     borrower_write = one(
         rf"Execute: Processing PC \({borrow[1]}=>\S+, "

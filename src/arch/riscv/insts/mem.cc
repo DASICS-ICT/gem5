@@ -125,7 +125,7 @@ class DasicsSave final : public DasicsContextAccess
             return fault;
         }
 
-        const uint64_t data = xc->getRegOperand(this, 0);
+        const uint64_t data = xc->dasicsSaveOperand();
         return writeMemTimingLE(xc, trace_data, data, addr, memAccessFlags,
                                 nullptr);
     }

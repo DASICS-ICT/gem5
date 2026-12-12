@@ -9,6 +9,8 @@ ifeq ($(SAVE_CASE),squash)
 PROGRAM := riscv-dasics-save-prefix
 else ifeq ($(SAVE_CASE),retire)
 PROGRAM := riscv-dasics-save-retire
+else ifeq ($(SAVE_CASE),retain-squash)
+PROGRAM := riscv-dasics-save-retain-squash
 else ifeq ($(SAVE_CASE),load)
 PROGRAM := riscv-dasics-save-load
 else ifeq ($(SAVE_CASE),sequential-calls)
@@ -100,6 +102,11 @@ $(OUT): riscv-dasics-save-dual-load.S $(COMMON)/dual-pressure.inc
 endif
 ifeq ($(SAVE_CASE),concurrent)
 CFLAGS += $(CPPFLAGS)
+endif
+ifeq ($(SAVE_CASE),retain-squash)
+CFLAGS += $(CPPFLAGS)
+LDFLAGS += -Wl,--defsym,prefix_before_address=a_stack_top-16 \
+    -Wl,--defsym,prefix_after_address=a_stack_top-8
 endif
 ifeq ($(SAVE_CASE),fpr)
 CFLAGS += -DFPR_INDEX=$(FPR_INDEX)
