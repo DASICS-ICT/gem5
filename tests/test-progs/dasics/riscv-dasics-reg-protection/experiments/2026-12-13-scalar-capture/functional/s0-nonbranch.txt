@@ -1,0 +1,5 @@
+[OK] DASICS register protection: normal
+Exiting @ tick 10865500 because semi:ADP_Stopped_ApplicationExit.
+[FAIL] DASICS register protection: check=07
+Exiting @ tick 10757500 because semi:ADP_Stopped_ApplicationExit.
+End 2026-12-13T18:31:27+08:00 rc=1

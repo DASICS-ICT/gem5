@@ -1,0 +1,4 @@
+case,save_sn,owner_sn,old_p,owner_written,restore,result,sq_alloc,capture,permit,owner_write,iew_redirect,leave_rename,sq_forward,store_send,store_ack,first_read
+retain-before-capture,78347,78348,P47,none,P47,0x401,20836,,,,20842,,,,,20853
+retain-squash,78515,78516,P47,none,SQ -> P35,0x401,20957,20958,20958,,20972,20979,20983,21010,21012,20985
+retain-after-write,78343,78344,P47,0x315,SQ -> P35,0x401,20836,20837,20837,20841,20842,20849,20856,20855,20857,20858

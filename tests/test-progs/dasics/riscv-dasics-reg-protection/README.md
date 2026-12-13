@@ -16,6 +16,7 @@
 - [2026-12-09 · H.264 两个可信调用门的策略切换与留出帧五组周期对照](experiments/2026-12-09-h264-joint.md)
 - [2026-12-09 至 12-10 · 每次调用的整数借号预算，含 H.264 七个宏块和 bzip2 三个输入](experiments/2026-12-09-loan-budget.md)
 - [2026-12-11 · 单笔与并发 SAVE 的周期、固定等待 x=0–8 对照及分池限额回归](experiments/2026-12-11-concurrent-save.md)
+- [2026-12-12 至 12-13 · 全部 GPR/FPR 的 SAVE 提前放行、回归与八组五方案对照，含 chroma 的 228 条动态指令](experiments/2026-12-13-scalar-capture.md)
 
 ## 测试范围
 

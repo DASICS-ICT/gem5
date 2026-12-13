@@ -1,0 +1,7 @@
+R,pairs,retire_cycles,capture_cycles,mean_saved,saved_pct,min_saved,max_saved,predicted_R_minus_1,observed_minus_prediction,exact_pairs,next_rename_minus_save_retire,mean_tail_gaps,old_wb_before_save,new_wb_before_save
+0,32,171,171,0,0.0,0,0,-1,1,0,0,0,0,0
+1,32,171,170,1,0.5848,1,1,0,1,0,0,0,0,1
+2,32,171,169,2,1.1696,2,2,1,1,0,0,0,0,2
+4,32,171,167.5,3.5,2.0468,3,4,3,0.5,16,0,0.5,0,4
+8,32,170,163,7,4.1176,7,7,7,0,32,1,0,0,8
+16,32,169,155,14,8.284,14,14,15,-1,0,2,0,0,16

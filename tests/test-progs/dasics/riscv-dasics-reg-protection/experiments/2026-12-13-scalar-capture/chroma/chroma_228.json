@@ -1,0 +1,21 @@
+{
+    "source": "paired228.csv",
+    "n": 228,
+    "dpi": [
+        175.006,
+        175.006
+    ],
+    "size": [
+        1959,
+        1207
+    ],
+    "mode": "RGBA",
+    "font": "/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc",
+    "matplotlib": "3.9.2",
+    "selection":
+        "Historical 228 calls, matched by retired guest order within body. No missing values, smoothing or binning.",
+    "metric":
+        "Paired difference, s0 minus all, in CPU cycles. Issue and retirement are relative to each gate entry. The gate duration excludes time after the return marker.",
+    "alt":
+        "All 228 instructions issued and retired earlier. Median issue lead 67 cycles, median retirement lead 26 cycles, median gate reduction 164 cycles. Call 205 saved 767 gate cycles."
+}

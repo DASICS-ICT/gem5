@@ -1,0 +1,37 @@
+Start 2026-12-13T19:01:10+08:00
+Passed all 97 top-level jobs
+63/63 first captures moved recovery and granted permission, borrower wrote back before SAVE retirement
+{'reg': 'x1', 'save': 78719, 'owner': 78720, 'phys': 50, 'slot': '0x8000a000', 'value': '0x401', 'capture': 20901, 'permit': 20901, 'issue': 20901, 'wb': 20902, 'retire': 20924, 'send': 20926, 'ack': 20928, 'restored': 20965}
+{'reg': 'f0', 'save': 78167, 'owner': 78168, 'phys': 34, 'slot': '0x8000a100', 'value': '0x8000000000000000', 'capture': 20750, 'permit': 20750, 'issue': 20750, 'wb': 20752, 'retire': 20855, 'send': 20857, 'ack': 20859, 'restored': 20950}
+{'reg': 'f31', 'save': 78167, 'owner': 78168, 'phys': 34, 'slot': '0x8000a1f8', 'value': '0x7ff800000000011f', 'capture': 20750, 'permit': 20750, 'issue': 20750, 'wb': 20752, 'retire': 20855, 'send': 20857, 'ack': 20859, 'restored': 20950}
+mix
+Borrowers issued before SQ publication: {'FPR': 12, 'PRF': 7}; restored canceled SAVEs: {}
+Delayed SAVE retries with one PRF read, matching SQ/LOAD bits and borrower issue after its permit: {'FPR': 12, 'PRF': 7}
+Retiring SAVEs concurrently in ROB: {'FPR': 12, 'mixed': 7, 'total': 19, 'PRF': 7}
+Peak occupied reservations at Rename: PRF=7, FPR=12
+branch
+Borrowers issued before SQ publication: {'FPR': 12, 'PRF': 6}; restored canceled SAVEs: {'PRF': 4, 'FPR': 3}
+Delayed SAVE retries with one PRF read, matching SQ/LOAD bits and borrower issue after its permit: {'FPR': 12, 'PRF': 6}
+Retiring SAVEs concurrently in ROB: {'FPR': 9, 'mixed': 3, 'total': 12, 'PRF': 3}
+Peak occupied reservations at Rename: PRF=7, FPR=12
+fault
+Borrowers issued before SQ publication: {'FPR': 12, 'PRF': 7}; restored canceled SAVEs: {'PRF': 4, 'FPR': 3}
+Delayed SAVE retries with one PRF read, matching SQ/LOAD bits and borrower issue after its permit: {'FPR': 12, 'PRF': 7}
+Retiring SAVEs concurrently in ROB: {'FPR': 9, 'mixed': 3, 'total': 12, 'PRF': 3}
+Peak occupied reservations at Rename: PRF=7, FPR=12
+All 15 protection checks and 20 bank-limit cases passed
+PASS partial AUTO squash and training
+PASS injected pre-retirement boundary save=78319 owner=78320 retained_cross_bank_save=78315 phys_index=41 older_iq=2
+PASS reverse same-tick captures young=78319 old=78315 phys_index=41 tick=10435501
+PASS workload AUTO {'loan-auto-decision': 21, 'loan-auto-train': 20, 'loan-auto-skip': 1}; 1 same-bank and 6 mixed-bank decision cycles trained all owners
+PASS guest owner-only squash at SAVE 78495; owner 78496 dispatched after retirement, PR 32 returned once and reloaded
+PASS TC squash at tick 10434500, retained before translation {'PRF': 1, 'FPR': 7}, canceled before capture 7
+PASS load 78312 issued twice, stalled on SAVE 78307 from 10412500 to 10420500
+PASS FMA owner 78444 used three distinct unsent SQ backups
+PASS full SQ and 6 blocked SAVEs with one send/ack each
+PASS mixed integer and floating loan policies
+PASS S: trusted decode, precise denials and wrong-path rollback
+PASS U: trusted decode, precise denials and wrong-path rollback
+ordinary load issue count baseline/ordinary/events.gz 17
+ordinary load issue count test06/nonbranch/checks/ordinary/trace.gz 2
+Finish 2026-12-13T19:01:12+08:00 rc=0

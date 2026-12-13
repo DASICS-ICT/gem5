@@ -1,0 +1,1071 @@
+{
+    "program": {
+        "sw": {
+            "workload": "program",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/sw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "input.program",
+                "5"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/unlimited/work",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004
+            },
+            "input_files": {
+                "input.program":
+                    "@SPEC@/riscv-bzip2/data/all/input/input.program"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/budget.bin"
+            },
+            "guest_policy": "software",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        },
+        "off": {
+            "workload": "program",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "input.program",
+                "5"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/unlimited/work",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004,
+                "proreg_g": 109840,
+                "leave": 109976,
+                "cfg": 109836
+            },
+            "input_files": {
+                "input.program":
+                    "@SPEC@/riscv-bzip2/data/all/input/input.program"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/budget.bin"
+            },
+            "guest_policy": "explicit 0/off; CPU loan disabled",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        },
+        "immediate": {
+            "workload": "program",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "input.program",
+                "5"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/unlimited/work",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004,
+                "proreg_g": 109840,
+                "leave": 109976,
+                "cfg": 109836
+            },
+            "input_files": {
+                "input.program":
+                    "@SPEC@/riscv-bzip2/data/all/input/input.program"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/program/qemu/after/budget.bin"
+            },
+            "guest_policy": "explicit 0/off",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        }
+    },
+    "dryer": {
+        "sw": {
+            "workload": "dryer",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/sw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "dryer.jpg",
+                "2"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/unlimited/work",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004
+            },
+            "input_files": {
+                "dryer.jpg": "@SPEC@/riscv-bzip2/data/test/input/dryer.jpg"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/budget.bin"
+            },
+            "guest_policy": "software",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        },
+        "off": {
+            "workload": "dryer",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "dryer.jpg",
+                "2"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/unlimited/work",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004,
+                "proreg_g": 109840,
+                "leave": 109976,
+                "cfg": 109836
+            },
+            "input_files": {
+                "dryer.jpg": "@SPEC@/riscv-bzip2/data/test/input/dryer.jpg"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/budget.bin"
+            },
+            "guest_policy": "explicit 0/off; CPU loan disabled",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        },
+        "immediate": {
+            "workload": "dryer",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "dryer.jpg",
+                "2"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/unlimited/work",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004,
+                "proreg_g": 109840,
+                "leave": 109976,
+                "cfg": 109836
+            },
+            "input_files": {
+                "dryer.jpg": "@SPEC@/riscv-bzip2/data/test/input/dryer.jpg"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/dryer/qemu/after/budget.bin"
+            },
+            "guest_policy": "explicit 0/off",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        }
+    },
+    "byoudoin": {
+        "sw": {
+            "workload": "byoudoin",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/sw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "byoudoin.jpg",
+                "5"
+            ],
+            "guest_cwd": "@RUNS@/20261210-bzip2-byoudoin-budget-01/guest-cwd",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004
+            },
+            "input_files": {
+                "byoudoin.jpg":
+                    "@SPEC@/riscv-bzip2/data/train/input/byoudoin.jpg"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/budget.bin"
+            },
+            "guest_policy": "software",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        },
+        "off": {
+            "workload": "byoudoin",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "byoudoin.jpg",
+                "5"
+            ],
+            "guest_cwd": "@RUNS@/20261210-bzip2-byoudoin-budget-01/guest-cwd",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004,
+                "proreg_g": 109840,
+                "leave": 109976,
+                "cfg": 109836
+            },
+            "input_files": {
+                "byoudoin.jpg":
+                    "@SPEC@/riscv-bzip2/data/train/input/byoudoin.jpg"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/budget.bin"
+            },
+            "guest_policy": "explicit 0/off; CPU loan disabled",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        },
+        "immediate": {
+            "workload": "byoudoin",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/mainsort/guest/hw.elf",
+            "argv": [
+                "byoudoin.jpg",
+                "5"
+            ],
+            "guest_cwd": "@RUNS@/20261210-bzip2-byoudoin-budget-01/guest-cwd",
+            "markers": {
+                "start": 109408,
+                "end": 110004,
+                "body": 408176,
+                "gate_call": 109864,
+                "gate_return": 109868,
+                "gate_ret": 110004,
+                "proreg_g": 109840,
+                "leave": 109976,
+                "cfg": 109836
+            },
+            "input_files": {
+                "byoudoin.jpg":
+                    "@SPEC@/riscv-bzip2/data/train/input/byoudoin.jpg"
+            },
+            "output_references": {
+                "ptr.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/ptr.bin",
+                "block.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/block.bin",
+                "quadrant.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/quadrant.bin",
+                "ftab.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/ftab.bin",
+                "budget.bin":
+                    "@RUNS@/20261210-bzip2-byoudoin-budget-01/qemu/after/budget.bin"
+            },
+            "guest_policy": "explicit 0/off",
+            "frame": 663552,
+            "body_range": [
+                404896,
+                412360
+            ],
+            "calls": 1
+        }
+    },
+    "fallback": {
+        "sw": {
+            "workload": "fallback",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/build/sw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/build/hw.elf",
+            "argv": [
+                "dryer.jpg",
+                "2"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/runs/0/work",
+            "markers": {
+                "start": 109552,
+                "end": 110144,
+                "body": 406120,
+                "call": 110004,
+                "returned": 110008,
+                "failure": 405936
+            },
+            "input_files": {
+                "dryer.jpg": "@SPEC@/riscv-bzip2/data/test/input/dryer.jpg",
+                "ref-fmap.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/fmap.bin",
+                "ref-eclass.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/eclass.bin",
+                "ref-bhtab.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/bhtab.bin"
+            },
+            "output_references": {
+                "fmap.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/fmap.bin",
+                "eclass.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/eclass.bin",
+                "bhtab.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/bhtab.bin"
+            },
+            "guest_policy": "software",
+            "frame": 663552,
+            "body_range": [
+                405936,
+                408448
+            ],
+            "calls": 1
+        },
+        "off": {
+            "workload": "fallback",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/build/hw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/build/hw.elf",
+            "argv": [
+                "dryer.jpg",
+                "2"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/runs/0/work",
+            "markers": {
+                "start": 109552,
+                "end": 110144,
+                "body": 406120,
+                "call": 110004,
+                "returned": 110008,
+                "failure": 405936
+            },
+            "input_files": {
+                "dryer.jpg": "@SPEC@/riscv-bzip2/data/test/input/dryer.jpg",
+                "ref-fmap.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/fmap.bin",
+                "ref-eclass.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/eclass.bin",
+                "ref-bhtab.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/bhtab.bin"
+            },
+            "output_references": {
+                "fmap.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/fmap.bin",
+                "eclass.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/eclass.bin",
+                "bhtab.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/bhtab.bin"
+            },
+            "guest_policy": "architectural default 0/0; CPU loan disabled",
+            "frame": 663552,
+            "body_range": [
+                405936,
+                408448
+            ],
+            "calls": 1
+        },
+        "immediate": {
+            "workload": "fallback",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/build/hw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/build/hw.elf",
+            "argv": [
+                "dryer.jpg",
+                "2"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261207-more-real-borrowers-01/fallback/runs/0/work",
+            "markers": {
+                "start": 109552,
+                "end": 110144,
+                "body": 406120,
+                "call": 110004,
+                "returned": 110008,
+                "failure": 405936
+            },
+            "input_files": {
+                "dryer.jpg": "@SPEC@/riscv-bzip2/data/test/input/dryer.jpg",
+                "ref-fmap.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/fmap.bin",
+                "ref-eclass.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/eclass.bin",
+                "ref-bhtab.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/bhtab.bin"
+            },
+            "output_references": {
+                "fmap.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/fmap.bin",
+                "eclass.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/eclass.bin",
+                "bhtab.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/fallback/capture/after/bhtab.bin"
+            },
+            "guest_policy": "architectural default 0/0",
+            "frame": 663552,
+            "body_range": [
+                405936,
+                408448
+            ],
+            "calls": 1
+        }
+    },
+    "dist": {
+        "sw": {
+            "workload": "dist",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261206-real-function-prf-01/h264-dist/guest/sw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/cases/unlimited/work",
+            "markers": {
+                "start": 394736,
+                "end": 394740,
+                "body": 750808,
+                "gate_call": 395708,
+                "gate_return": 395712,
+                "gate_ret": 395848
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "protected-dist-checks.csv":
+                    "@RUNS@/20261206-real-function-prf-01/h264-dist/ref/work/protected-dist-checks.csv"
+            },
+            "guest_policy": "software",
+            "frame": 1593344,
+            "body_range": [
+                750808,
+                751672
+            ],
+            "calls": 1
+        },
+        "off": {
+            "workload": "dist",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/cases/unlimited/work",
+            "markers": {
+                "start": 394736,
+                "end": 394740,
+                "body": 750808,
+                "gate_call": 395708,
+                "gate_return": 395712,
+                "gate_ret": 395848,
+                "cfg": 395680,
+                "proreg_g": 395684,
+                "leave": 395820
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "protected-dist-checks.csv":
+                    "@RUNS@/20261206-real-function-prf-01/h264-dist/ref/work/protected-dist-checks.csv"
+            },
+            "guest_policy": "explicit 0/off; CPU loan disabled",
+            "frame": 1593344,
+            "body_range": [
+                750808,
+                751672
+            ],
+            "calls": 1
+        },
+        "immediate": {
+            "workload": "dist",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261209-extra-functions-loan-budget-01/dist/cases/unlimited/work",
+            "markers": {
+                "start": 394736,
+                "end": 394740,
+                "body": 750808,
+                "gate_call": 395708,
+                "gate_return": 395712,
+                "gate_ret": 395848,
+                "cfg": 395680,
+                "proreg_g": 395684,
+                "leave": 395820
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "protected-dist-checks.csv":
+                    "@RUNS@/20261206-real-function-prf-01/h264-dist/ref/work/protected-dist-checks.csv"
+            },
+            "guest_policy": "explicit 0/off",
+            "frame": 1593344,
+            "body_range": [
+                750808,
+                751672
+            ],
+            "calls": 1
+        }
+    },
+    "dct": {
+        "sw": {
+            "workload": "dct",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/guest/sw.elf",
+            "argv0":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/on/work",
+            "markers": {
+                "start": 394864,
+                "end": 394868,
+                "b_h264_fail": 753784,
+                "gate_call": 395864,
+                "gate_return": 395868,
+                "gate_ret": 396004,
+                "body": 750960
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "protected-dct-checks.csv":
+                    "@RUNS@/20261206-real-function-prf-01/h264-dct/ref/work/protected-dct-checks.csv"
+            },
+            "guest_policy": "software",
+            "frame": 1609728,
+            "body_range": [
+                750960,
+                753808
+            ],
+            "calls": 256
+        },
+        "off": {
+            "workload": "dct",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/on/work",
+            "markers": {
+                "start": 394864,
+                "end": 394868,
+                "b_h264_fail": 753784,
+                "gate_call": 395864,
+                "gate_return": 395868,
+                "gate_ret": 396004,
+                "body": 750960
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "protected-dct-checks.csv":
+                    "@RUNS@/20261206-real-function-prf-01/h264-dct/ref/work/protected-dct-checks.csv"
+            },
+            "guest_policy": "architectural default 0/0; CPU loan disabled",
+            "frame": 1609728,
+            "body_range": [
+                750960,
+                753808
+            ],
+            "calls": 256
+        },
+        "immediate": {
+            "workload": "dct",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261206-real-function-prf-01/h264-dct/on/work",
+            "markers": {
+                "start": 394864,
+                "end": 394868,
+                "b_h264_fail": 753784,
+                "gate_call": 395864,
+                "gate_return": 395868,
+                "gate_ret": 396004,
+                "body": 750960
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "protected-dct-checks.csv":
+                    "@RUNS@/20261206-real-function-prf-01/h264-dct/ref/work/protected-dct-checks.csv"
+            },
+            "guest_policy": "architectural default 0/0",
+            "frame": 1609728,
+            "body_range": [
+                750960,
+                753808
+            ],
+            "calls": 256
+        }
+    },
+    "setup": {
+        "sw": {
+            "workload": "setup",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/setup/guest/sw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/setup/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd": "@RUNS@/20261207-more-real-borrowers-01/setup/work-0",
+            "markers": {
+                "start": 397516,
+                "end": 397520,
+                "body": 752488,
+                "gate_call": 397364,
+                "gate_return": 397368,
+                "gate_ret": 397504
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "setup-check.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/setup/ref/work/setup-check.bin"
+            },
+            "guest_policy": "software",
+            "frame": 2981888,
+            "body_range": [
+                752488,
+                759512
+            ],
+            "calls": 4
+        },
+        "off": {
+            "workload": "setup",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/setup/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/setup/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd": "@RUNS@/20261207-more-real-borrowers-01/setup/work-0",
+            "markers": {
+                "start": 397516,
+                "end": 397520,
+                "body": 752488,
+                "gate_call": 397364,
+                "gate_return": 397368,
+                "gate_ret": 397504
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "setup-check.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/setup/ref/work/setup-check.bin"
+            },
+            "guest_policy": "architectural default 0/0; CPU loan disabled",
+            "frame": 2981888,
+            "body_range": [
+                752488,
+                759512
+            ],
+            "calls": 4
+        },
+        "immediate": {
+            "workload": "setup",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/setup/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/setup/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd": "@RUNS@/20261207-more-real-borrowers-01/setup/work-0",
+            "markers": {
+                "start": 397516,
+                "end": 397520,
+                "body": 752488,
+                "gate_call": 397364,
+                "gate_return": 397368,
+                "gate_ret": 397504
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "setup-check.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/setup/ref/work/setup-check.bin"
+            },
+            "guest_policy": "architectural default 0/0",
+            "frame": 2981888,
+            "body_range": [
+                752488,
+                759512
+            ],
+            "calls": 4
+        }
+    },
+    "chroma": {
+        "sw": {
+            "workload": "chroma",
+            "mode": "sw",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/guest/sw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/0/work",
+            "markers": {
+                "start": 394862,
+                "end": 394866,
+                "body": 750640,
+                "jump": 395540,
+                "return_gate": 395544,
+                "ret": 395680
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "chroma-outputs.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/chroma/ref/work/chroma-outputs.bin"
+            },
+            "guest_policy": "software",
+            "frame": 1609728,
+            "body_range": [
+                750640,
+                751336
+            ],
+            "calls": 256
+        },
+        "off": {
+            "workload": "chroma",
+            "mode": "off",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/0/work",
+            "markers": {
+                "start": 394862,
+                "end": 394866,
+                "body": 750640,
+                "jump": 395540,
+                "return_gate": 395544,
+                "ret": 395680
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "chroma-outputs.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/chroma/ref/work/chroma-outputs.bin"
+            },
+            "guest_policy": "architectural default 0/0; CPU loan disabled",
+            "frame": 1609728,
+            "body_range": [
+                750640,
+                751336
+            ],
+            "calls": 256
+        },
+        "immediate": {
+            "workload": "chroma",
+            "mode": "immediate",
+            "executable":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/guest/hw.elf",
+            "argv0":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/guest/hw.elf",
+            "argv": [
+                "-d",
+                "foreman_test_encoder_baseline.cfg"
+            ],
+            "guest_cwd":
+                "@RUNS@/20261207-more-real-borrowers-01/chroma/0/work",
+            "markers": {
+                "start": 394862,
+                "end": 394866,
+                "body": 750640,
+                "jump": 395540,
+                "return_gate": 395544,
+                "ret": 395680
+            },
+            "input_files": {
+                "foreman_qcif.yuv":
+                    "@SPEC@/riscv-h264ref/data/all/input/foreman_qcif.yuv",
+                "foreman_test_encoder_baseline.cfg":
+                    "@SPEC@/riscv-h264ref/data/test/input/foreman_test_encoder_baseline.cfg",
+                "leakybucketrate.cfg":
+                    "@SPEC@/riscv-h264ref/data/all/input/leakybucketrate.cfg"
+            },
+            "output_references": {
+                "chroma-outputs.bin":
+                    "@RUNS@/20261207-more-real-borrowers-01/chroma/ref/work/chroma-outputs.bin"
+            },
+            "guest_policy": "architectural default 0/0",
+            "frame": 1609728,
+            "body_range": [
+                750640,
+                751336
+            ],
+            "calls": 256
+        }
+    }
+}
