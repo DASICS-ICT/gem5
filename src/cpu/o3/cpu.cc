@@ -726,6 +726,9 @@ CPU::trap(const Fault &fault, ThreadID tid, const StaticInstPtr &inst)
 void
 CPU::serializeThread(CheckpointOut &cp, ThreadID tid) const
 {
+#if USE_DASICS
+    checkDasicsExport(tid);
+#endif
     thread[tid]->serialize(cp);
 }
 
@@ -908,6 +911,11 @@ void
 CPU::switchOut()
 {
     DPRINTF(O3CPU, "Switching out\n");
+#if USE_DASICS
+    for (ThreadID tid = 0; tid < numThreads; ++tid) {
+        checkDasicsExport(tid);
+    }
+#endif
     BaseCPU::switchOut();
 
     activityRec.reset();
@@ -1164,45 +1172,66 @@ CPU::addInst(const DynInstPtr &inst)
 
 #if USE_DASICS
 bool
-CPU::captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn)
+CPU::captureDasicsSave(ThreadID tid, InstSeqNum save_sn)
 {
-    if (!rename.captureDasicsS0Save(tid, save_sn)) {
+    if (!rename.captureDasicsSave(tid, save_sn)) {
         return false;
     }
-    iew.instQueue.captureDasicsS0Save(tid, save_sn);
+    iew.instQueue.captureDasicsSave(tid, save_sn);
     return true;
 }
 
 void
-CPU::completeDasicsS0Save(ThreadID tid, InstSeqNum save_sn)
+CPU::completeDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn)
 {
-    rename.completeDasicsS0Save(tid, save_sn);
+    rename.completeDasicsSave(tid, reg, save_sn);
 }
 
 void
-CPU::recoverDasicsS0Save(ThreadID tid, InstSeqNum save_sn, RegVal bits,
-                         std::optional<Addr> original_pa)
+CPU::recoverDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
+                       RegVal bits, std::optional<Addr> original_pa)
 {
-    rename.recoverDasicsS0Save(tid, save_sn, bits, original_pa);
+    rename.recoverDasicsSave(tid, reg, save_sn, bits, original_pa);
 }
 
 bool
-CPU::pendingDasicsS0Save(ThreadID tid) const
+CPU::hasPendingDasicsSaves(ThreadID tid) const
 {
-    return rename.pendingDasicsS0Save(tid);
+    return rename.hasPendingDasicsSaves(tid);
 }
 
 bool
-CPU::validDasicsS0Restore(ThreadID tid, InstSeqNum save_sn,
-                          std::optional<Addr> load_pa) const
+CPU::validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
+                        std::optional<Addr> load_pa) const
 {
-    return rename.validDasicsS0Restore(tid, save_sn, load_pa);
+    return rename.validDasicsRestore(tid, reg, save_sn, load_pa);
 }
 
 std::optional<RegVal>
-CPU::readRecoveredDasicsS0(ThreadID tid, InstSeqNum save_sn) const
+CPU::readRecoveredDasicsSave(ThreadID tid, const RegId &reg,
+                             InstSeqNum save_sn) const
 {
-    return rename.readRecoveredDasicsS0(tid, save_sn);
+    return rename.readRecoveredDasicsSave(tid, reg, save_sn);
+}
+
+void
+CPU::checkDasicsExport(ThreadID tid) const
+{
+    panic_if(rename.hasDasicsState(tid),
+             "Cannot export live DASICS register protection for thread %u",
+             tid);
+    // A completed spill may still be lazy in the committed RAT.
+    const auto &map = commitRenameMap[tid];
+    for (const auto cls : {IntRegClass, FloatRegClass}) {
+        const auto &regs = *isa[tid]->regClasses().at(cls);
+        for (RegIndex n = cls == IntRegClass ? 1 : 0; n < 32; ++n) {
+            // Borrowing is single-threaded. Unassigned SMT contexts also
+            // have null mappings, but those do not represent frame slots.
+            panic_if((numThreads == 1 && map.isContextSlot(regs[n])) ||
+                         map.isRegUnreadable(regs[n]),
+                     "Cannot export a lazy or unreadable DASICS register");
+        }
+    }
 }
 
 RegVal
@@ -1258,7 +1287,6 @@ CPU::makeDasicsSave(const DynInstPtr &borrower, const RegId &arch_reg,
         makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst(arch_reg), 1);
     borrower->dasicsBorrowSave = save->seqNum;
     save->setDasicsSave();
-    borrower->dasicsS0Borrower = save->isDasicsS0Save();
     save->renamedSrcIdx(0, old_phys);
     return save;
 }

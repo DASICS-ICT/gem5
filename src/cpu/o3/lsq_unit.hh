@@ -43,6 +43,7 @@
 #define __CPU_O3_LSQ_UNIT_HH__
 
 #include <cstring>
+#include <map>
 #include <optional>
 
 #include "arch/generic/debugfaults.hh"
@@ -133,10 +134,10 @@ class SQEntry : public LSQEntry
 #if USE_DASICS
     // SAVE's source is latched independently of translation and forwarding.
     bool dataCaptured = false;
-    // Rename transferred the protected s0 source to this particular entry.
-    bool earlyS0 = false;
+    // Rename transferred the protected register to this particular entry.
+    bool ownsBackup = false;
     // Only a successful original write translation establishes PA identity.
-    std::optional<Addr> originalS0PA;
+    std::optional<Addr> originalPA;
     // Squashing the borrower leaves this authorized backup owned by the SQ.
     bool retainedDasicsSave = false;
 #endif
@@ -157,16 +158,16 @@ class SQEntry : public LSQEntry
 #if USE_DASICS
     RegVal dasicsSaveOperand();
     RegVal capturedDasicsWord() const;
-    void recoverDasicsS0Save();
+    void recoverDasicsSave();
     bool
-    holdsEarlyS0() const
+    holdsBackup() const
     {
-        return earlyS0;
+        return ownsBackup;
     }
     void
-    recordDasicsS0PA(Addr pa)
+    recordDasicsPA(Addr pa)
     {
-        originalS0PA = pa;
+        originalPA = pa;
     }
     bool
     hasCapturedData() const
@@ -412,9 +413,8 @@ class LSQUnit
     bool willWB();
 
 #if USE_DASICS
-    bool hasBlockingRetainedDasicsSave() const;
     bool ownsCapturedDasicsSave(const LSQRequest *request) const;
-    void confirmDasicsS0Translation(const LSQRequest *request);
+    void confirmDasicsTranslation(const LSQRequest *request);
 #endif
 
     /** Handles doing the retry. */
@@ -448,8 +448,12 @@ class LSQUnit
     /** Consume completed translation without executing a squashed SAVE. */
     void prepareRetainedDasicsSaves();
     bool validDasicsSaveWrite(SQEntry &entry) const;
-    bool cancelInvalidDasicsS0Write();
-    std::optional<Fault> readPendingDasicsS0(LSQRequest *request);
+    bool cancelInvalidDasicsWrite();
+    // At most one blocker per live load. A reused SQ index cannot wake
+    // an unrelated request, and a squash drops the younger waiters.
+    std::multimap<InstSeqNum, DynInstPtr> backupWaiters;
+    void wakeBackupWaiters(InstSeqNum store_sn);
+    std::optional<Fault> readPendingDasicsSave(LSQRequest *request);
 #endif
 
   public:

@@ -374,18 +374,19 @@ class CPU : public BaseCPU
 #if USE_DASICS
     /** A retained SAVE drains after the older ROB prefix has been removed. */
     bool hasOlderRobInst(ThreadID tid, InstSeqNum seq_num);
-    /** First capture transfers s0 recovery ownership before issue is granted.
-     */
-    bool captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
-    void completeDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
-    void recoverDasicsS0Save(ThreadID tid, InstSeqNum save_sn, RegVal bits,
-                             std::optional<Addr> original_pa);
-    bool
-    validDasicsS0Restore(ThreadID tid, InstSeqNum save_sn,
-                         std::optional<Addr> load_pa = std::nullopt) const;
-    bool pendingDasicsS0Save(ThreadID tid) const;
-    std::optional<RegVal> readRecoveredDasicsS0(ThreadID tid,
-                                                InstSeqNum save_sn) const;
+    /** Capture transfers recovery ownership before issue is granted. */
+    bool captureDasicsSave(ThreadID tid, InstSeqNum save_sn);
+    void completeDasicsSave(ThreadID tid, const RegId &reg,
+                            InstSeqNum save_sn);
+    void recoverDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
+                           RegVal value, std::optional<Addr> original_pa);
+    bool validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
+                            std::optional<Addr> load_pa = std::nullopt) const;
+    bool hasPendingDasicsSaves(ThreadID tid) const;
+    std::optional<RegVal> readRecoveredDasicsSave(ThreadID tid,
+                                                  const RegId &reg,
+                                                  InstSeqNum save_sn) const;
+    void checkDasicsExport(ThreadID tid) const;
     RegVal dasicsAddressSpace(ThreadID tid) const;
     /** Virtual address of a scalar register in this thread's fixed frame. */
     Addr dasicsContextSlotAddr(ThreadID tid, const RegId &arch_reg) const;

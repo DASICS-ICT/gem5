@@ -760,13 +760,6 @@ IEW::checkStall(ThreadID tid)
         DPRINTF(IEW,"[tid:%i] Stall: IQ  is full.\n",tid);
         ret_val = true;
     }
-#if USE_DASICS
-    // s0 recovery loads can obtain their data in the LSQ. Other retained
-    // frame writes still drain before redirected instructions dispatch.
-    if (ldstQueue.hasBlockingRetainedDasicsSave(tid)) {
-        ret_val = true;
-    }
-#endif
 
     return ret_val;
 }

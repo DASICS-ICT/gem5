@@ -733,14 +733,6 @@ bool
 LSQ::hasStoresToWB(ThreadID tid)
 { return thread.at(tid)->hasStoresToWB(); }
 
-#if USE_DASICS
-bool
-LSQ::hasBlockingRetainedDasicsSave(ThreadID tid) const
-{
-    return thread.at(tid)->hasBlockingRetainedDasicsSave();
-}
-#endif
-
 int
 LSQ::numStoresToWB(ThreadID tid)
 { return thread.at(tid)->numStoresToWB(); }
@@ -868,7 +860,7 @@ LSQ::pushRequest(const DynInstPtr& inst, bool isLoad, uint8_t *data,
                 if (inst->sqIdx >= 0) {
                     auto &entry = thread[tid]->storeQueue[inst->sqIdx];
 #if USE_DASICS
-                    entry.recoverDasicsS0Save();
+                    entry.recoverDasicsSave();
 #endif
                     entry.setRequest(nullptr);
                 }
@@ -914,8 +906,8 @@ SingleDataRequest::finish(const Fault &fault, const RequestPtr &request,
         LSQRequest::_inst->fault = fault;
         LSQRequest::_inst->translationCompleted(true);
 #if USE_DASICS
-        if (_inst->isDasicsS0Save() && fault == NoFault) {
-            _port.confirmDasicsS0Translation(this);
+        if (_inst->isDasicsSave() && fault == NoFault) {
+            _port.confirmDasicsTranslation(this);
         }
         if (_inst->isSquashed()) {
             // The SQ must consume this result without reissuing the SAVE.

@@ -840,10 +840,6 @@ class LSQ
      */
     bool hasStoresToWB(ThreadID tid);
 
-#if USE_DASICS
-    bool hasBlockingRetainedDasicsSave(ThreadID tid) const;
-#endif
-
     /** Returns the number of stores a specific thread has to write back. */
     int numStoresToWB(ThreadID tid);
 

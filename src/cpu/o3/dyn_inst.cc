@@ -594,7 +594,7 @@ DynInst::forwardOldRegs()
             continue;
         }
 #if USE_DASICS
-        panic_if(!prev_phys_reg, "Forwarding the old context-backed s0 "
+        panic_if(!prev_phys_reg, "Forwarding a context-backed value "
                                  "requires a DASICS LOAD");
 #endif
 

@@ -202,20 +202,22 @@ class Rename
     void squash(const InstSeqNum &squash_seq_num, ThreadID tid);
 
 #if USE_DASICS
-    bool captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
-    void completeDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
-    void recoverDasicsS0Save(ThreadID tid, InstSeqNum save_sn, RegVal value,
-                             std::optional<Addr> original_pa);
+    bool hasDasicsState(ThreadID tid) const;
+    bool captureDasicsSave(ThreadID tid, InstSeqNum save_sn);
+    void completeDasicsSave(ThreadID tid, const RegId &reg,
+                            InstSeqNum save_sn);
+    void recoverDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
+                           RegVal value, std::optional<Addr> original_pa);
+    bool validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
+                            std::optional<Addr> load_pa = std::nullopt) const;
     bool
-    validDasicsS0Restore(ThreadID tid, InstSeqNum save_sn,
-                         std::optional<Addr> load_pa = std::nullopt) const;
-    bool
-    pendingDasicsS0Save(ThreadID tid) const
+    hasPendingDasicsSaves(ThreadID tid) const
     {
-        return s0Backup[tid] && !s0Backup[tid]->recovered;
+        return !backups[tid].empty();
     }
-    std::optional<RegVal> readRecoveredDasicsS0(ThreadID tid,
-                                                InstSeqNum save_sn) const;
+    std::optional<RegVal> readRecoveredDasicsSave(ThreadID tid,
+                                                  const RegId &reg,
+                                                  InstSeqNum save_sn) const;
 #endif
 
     /** Ticks rename, which processes all input signals and attempts to rename
@@ -261,7 +263,7 @@ class Rename
     /** Observe a failed allocation for a destination or a restored source. */
     void traceRegWait(const DynInstPtr &head, RegClassType bank,
                       const RegId *restore = nullptr) const;
-    /** Apply an authorized request, or stall until the s0 slot is reusable. */
+    /** Apply an authorized request, or stall until the slots are reusable. */
     bool handleDasicsRename(const DynInstPtr &inst, ThreadID tid);
     void setRegLoanPolicy(ThreadID tid, InstSeqNum seq_num,
                           std::optional<StaticInst::RegLoanPolicy> policy);
@@ -607,7 +609,7 @@ class Rename
         InstSeqNum generation;
         InstSeqNum borrowerSeqNum; // Cleared if only SAVE survives.
         bool saveRetired = false;
-        // Once SQ captures s0, even a squash cannot return recovery to P.
+        // After capture, even a squash cannot return recovery to P.
         bool recoveryMoved = false;
     };
     void moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
@@ -615,10 +617,11 @@ class Rename
     void freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
                              const PendingBorrow &borrow);
 
-    struct S0Backup
+    // Only active slots need metadata. The SQ owns the normal payload
+    // independently of the borrower's rename history.
+    struct SaveBackup
     {
         InstSeqNum save;
-        RegId reg;
         Addr slot;
         RegVal addressSpace;
         // After the last committed use, a pending write still owns its slot.
@@ -632,9 +635,11 @@ class Rename
             // address. Some failed SAVE requests never acquire a PA.
             std::optional<Addr> physicalAddress;
         };
-        std::optional<RecoveredWord> recovered;
+        std::optional<RecoveredWord> recovered = std::nullopt;
     };
-    std::optional<S0Backup> s0Backup[MaxThreads];
+    // RegId includes the bank. The SAVE tag survives LEAVE and inheritance
+    // of a not-yet-read slot by a later protection generation.
+    std::map<RegId, SaveBackup> backups[MaxThreads];
     using BorrowMap = std::map<InstSeqNum, PendingBorrow>;
     struct BorrowBank
     {

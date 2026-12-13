@@ -376,8 +376,8 @@ class InstructionQueue
     void squash(ThreadID tid);
 
 #if USE_DASICS
-    /** Deliver the first SQ capture of a SAVE of s0. */
-    void captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn);
+    /** Deliver the first authorized SQ capture to its SAVE's borrower. */
+    void captureDasicsSave(ThreadID tid, InstSeqNum save_sn);
     /** Release any still-pending borrower on successful SAVE retirement. */
     void retireDasicsSave(ThreadID tid, InstSeqNum save_sn);
 #endif
@@ -447,11 +447,9 @@ class InstructionQueue
     {
         InstSeqNum owner;
         DynInstPtr borrower;
-        bool grantOnCapture;
         SavePermit permit = SavePermit::Pending;
     };
-    void completeDasicsSaveDependency(ThreadID tid, InstSeqNum save_sn,
-                                      bool on_capture);
+    void completeDasicsSaveDependency(ThreadID tid, InstSeqNum save_sn);
     // Keyed by the prefix's sequence number, in the same order as its owner.
     std::map<InstSeqNum, DasicsSaveDependency> dasicsSaveDeps[MaxThreads];
 #endif

@@ -791,8 +791,7 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
 #if USE_DASICS
     if (new_inst->isDasicsSave()) {
         auto &deps = dasicsSaveDeps[new_inst->threadNumber];
-        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner, nullptr,
-                                 new_inst->isDasicsS0Save()};
+        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner, nullptr};
         const bool inserted = deps.emplace(new_inst->seqNum, dep).second;
         panic_if(!inserted, "Duplicate DASICS SAVE %llu", new_inst->seqNum);
     } else if (new_inst->isDasicsSaveBorrower()) {
@@ -1012,7 +1011,7 @@ InstructionQueue::scheduleReadyInsts()
 #if USE_DASICS
         // Execute can discover an older redirect after capture granted the
         // borrower in this cycle. Discard its ready entry before FU selection.
-        if (issuing_inst->dasicsS0Borrower &&
+        if (issuing_inst->isDasicsSaveBorrower() &&
             iewStage->hasOlderRedirect(issuing_inst->threadNumber,
                                        issuing_inst->seqNum)) {
             squashed = true;
@@ -1617,7 +1616,7 @@ InstructionQueue::doSquash(ThreadID tid)
                     dasicsSaveDeps[tid].at(squashed_inst->dasicsBorrowSave);
                 regScoreboard[dest_reg->flatIndex()] =
                     dep.permit == SavePermit::Pending;
-            } else if (squashed_inst->dasicsS0Borrower) {
+            } else if (squashed_inst->isDasicsSaveBorrower()) {
                 // P may already hold a wrong-path result. Recovery obtains
                 // the saved value from the capture, even after writeback.
                 regScoreboard[dest_reg->flatIndex()] = false;
@@ -1720,21 +1719,20 @@ InstructionQueue::addToProducers(const DynInstPtr &new_inst)
 
 #if USE_DASICS
 void
-InstructionQueue::captureDasicsS0Save(ThreadID tid, InstSeqNum save_sn)
+InstructionQueue::captureDasicsSave(ThreadID tid, InstSeqNum save_sn)
 {
-    completeDasicsSaveDependency(tid, save_sn, true);
+    completeDasicsSaveDependency(tid, save_sn);
 }
 
 void
 InstructionQueue::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
 {
-    completeDasicsSaveDependency(tid, save_sn, false);
+    completeDasicsSaveDependency(tid, save_sn);
 }
 
 void
 InstructionQueue::completeDasicsSaveDependency(ThreadID tid,
-                                               InstSeqNum save_sn,
-                                               bool on_capture)
+                                               InstSeqNum save_sn)
 {
     auto &deps = dasicsSaveDeps[tid];
     const auto pos = deps.find(save_sn);
@@ -1743,14 +1741,14 @@ InstructionQueue::completeDasicsSaveDependency(ThreadID tid,
     }
 
     auto &dep = pos->second;
-    // Retirement also releases an s0 owner whose capture kept P protected.
-    if ((on_capture && !dep.grantOnCapture) ||
-        dep.permit != SavePermit::Pending) {
+    // A late borrower may still have an unconsumed capture permit at
+    // retirement. Neither retirement nor a retry can grant it again.
+    if (dep.permit != SavePermit::Pending) {
         return;
     }
     const auto &commit = fromCommit->commitInfo[tid];
     if ((commit.squash && dep.owner > commit.doneSeqNum) ||
-        (dep.grantOnCapture && iewStage->hasOlderRedirect(tid, dep.owner))) {
+        iewStage->hasOlderRedirect(tid, dep.owner)) {
         dep.permit = SavePermit::Canceled;
         return;
     }
@@ -1778,8 +1776,7 @@ InstructionQueue::addIfReady(const DynInstPtr &inst)
         if (pos->second.permit != SavePermit::Ready) {
             return;
         }
-        if (pos->second.grantOnCapture &&
-            iewStage->hasOlderRedirect(inst->threadNumber, inst->seqNum)) {
+        if (iewStage->hasOlderRedirect(inst->threadNumber, inst->seqNum)) {
             pos->second.permit = SavePermit::Canceled;
             return;
         }
