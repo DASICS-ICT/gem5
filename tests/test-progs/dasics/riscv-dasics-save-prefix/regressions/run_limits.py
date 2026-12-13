@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Build and run, or replay, the 19 per-bank SAVE admission cases."""
+"""Build and run, or replay, the per-bank SAVE admission cases."""
 
 import argparse
 import configparser
@@ -23,6 +23,7 @@ FLAGS = {
     "branch": "-DBRANCH_AT=13",
     "fault": "-DFAULT_AT=12",
     "fault-pair4": "-DFAULT_AT=4",
+    "fault-pair18": "-DFAULT_AT=18",
 }
 LIMITS = {
     "default": None,
@@ -33,7 +34,11 @@ LIMITS = {
     "g2-f0": (2, 0),
 }
 STANDARD = ("mix", "branch", "fault")
-CASES = [*product(STANDARD, LIMITS), ("fault-pair4", "g1-f1")]
+CASES = [
+    *product(STANDARD, LIMITS),
+    ("fault-pair4", "g1-f1"),
+    ("fault-pair18", "g2-f4"),
+]
 
 
 def same_unlimited_run(guest_dir):
@@ -92,6 +97,10 @@ def main():
     root = (args.run or args.replay).resolve()
     cross = os.environ.get("CROSS_COMPILE", "riscv64-linux-gnu-")
     guests = root / "guests"
+    cases = CASES
+    if args.replay and not (root / "cases/fault-pair18").exists():
+        # Historic batches covered both peer limits in the same trace.
+        cases = CASES[:-1]
     if args.run:
         root.mkdir(parents=True, exist_ok=False)
         guests.mkdir()
@@ -159,7 +168,7 @@ def main():
         return f"PASS {guest}/{setting}"
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for message in pool.map(one, CASES):
+        for message in pool.map(one, cases):
             print(message, flush=True)
         list(
             pool.map(
@@ -168,7 +177,7 @@ def main():
             )
         )
     print(
-        "19 cases passed. Default and explicit zero matched for all three guests."
+        f"{len(cases)} cases passed. Default and explicit zero matched for all three guests."
     )
 
 

@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstdio>
 #include <iterator>
+#include <utility>
 #include <vector>
 
 #include "arch/riscv/regs/float.hh"
@@ -12,6 +13,7 @@
 #include "cpu/nop_static_inst.hh"
 #include "cpu/o3/cpu.hh"
 #include "cpu/o3/dyn_inst.hh"
+#include "sim/cur_tick.hh"
 
 namespace
 {
@@ -97,6 +99,125 @@ check_training()
     held.clear();
 }
 
+// Both probes use live, unconsumed permits with the same bank-local P.
+static std::pair<InstSeqNum, InstSeqNum>
+liveTwins()
+{
+    const auto &deps = core->iew.instQueue.dasicsSaveDeps[0];
+    const auto pending = InstructionQueue::SavePermit::Pending;
+    assert(deps.size() >= 3);
+    for (const auto &[sn, dep] : deps) {
+        if (!dep.borrower || dep.permit != pending ||
+            sn == deps.rbegin()->first) {
+            continue;
+        }
+        const auto p = dep.borrower->renamedDestIdx(0);
+        for (const auto &[older, d] : deps) {
+            if (older >= sn || !d.borrower || d.permit != pending) {
+                continue;
+            }
+            const auto other = d.borrower->renamedDestIdx(0);
+            if (p->classValue() != other->classValue() &&
+                p->index() == other->index()) {
+                return {sn, older};
+            }
+        }
+    }
+    panic("No simultaneous GPR/FPR SAVE reservations at the sampled tick");
+}
+
+// Inject two captures between CPU ticks. No instruction is scheduled
+// between them, and this independent simulation exits before the next tick.
+extern "C" void
+capture_live_twins()
+{
+    core = findCore();
+    auto &iq = core->iew.instQueue;
+    auto &deps = iq.dasicsSaveDeps[0];
+    auto &sq = core->iew.ldstQueue.thread.at(0)->storeQueue;
+    auto &rename = core->rename;
+    const auto [young, old] = liveTwins();
+    const auto now = curTick();
+    const auto before = deps.size();
+    const auto olderOwner = deps.at(old).borrower;
+    const auto youngerOwner = deps.at(young).borrower;
+    const auto pending = InstructionQueue::SavePermit::Pending;
+
+    auto lookup = [&](InstSeqNum sn) -> SQEntry & {
+        auto it =
+            std::find_if(sq.begin(), sq.end(), [sn](const SQEntry &entry) {
+                return entry.valid() && entry.instruction()->seqNum == sn;
+            });
+        assert(it != sq.end());
+        auto &entry = *it;
+        const auto &inst = entry.instruction();
+        const auto &owner = deps.at(sn).borrower;
+        assert(inst->isDasicsSave() && !inst->isSquashed() &&
+               inst->sqIt.dereferenceable() && &*inst->sqIt == &entry &&
+               inst->dasicsPrefixOwner == owner->seqNum &&
+               owner->dasicsBorrowSave == sn && owner->waitingForDasicsSave &&
+               owner->readyToIssue() && !entry.hasCapturedData() &&
+               !entry.holdsBackup());
+        const auto p = inst->renamedSrcIdx(0);
+        const auto &bank = rename.borrowBanks[p->classValue()];
+        const auto &borrow = bank.bySave.at(sn);
+        assert(owner->renamedDestIdx(0) == p && borrow.phys == p &&
+               borrow.archReg == inst->srcRegIdx(0) && !borrow.recoveryMoved &&
+               bank.reserved.at(p->index()) && p->isReclaimBlocked());
+        const RegVal expected =
+            (p->is(IntRegClass) ? 0x400 : 0x500) + borrow.archReg.index();
+        assert(core->getReg(p, 0) == expected);
+        return entry;
+    };
+    auto &younger = lookup(young);
+    auto &older = lookup(old);
+    assert(&younger != &older);
+    auto capture = [&](SQEntry &entry, const DynInstPtr &owner) {
+        const auto &save = entry.instruction();
+        const auto p = save->renamedSrcIdx(0);
+        const auto sn = save->seqNum;
+        const auto &bank = rename.borrowBanks[p->classValue()];
+        const auto &reg = bank.bySave.at(sn).archReg;
+        const RegVal bits =
+            (reg.is(IntRegClass) ? 0x400 : 0x500) + reg.index();
+        const auto &ready = iq.readyInsts[owner->opClass()];
+        const auto size = ready.size();
+        const auto word = entry.dasicsSaveOperand();
+        assert(word == bits && entry.hasCapturedData() &&
+               entry.holdsBackup() && entry.capturedDasicsWord() == bits);
+        assert(!deps.count(sn) && !owner->waitingForDasicsSave &&
+               bank.bySave.at(sn).recoveryMoved && !p->isReclaimBlocked() &&
+               rename.backups[0].at(reg).save == sn &&
+               bank.reserved.at(p->index()) && ready.size() == size + 1 &&
+               !iq.regScoreboard[p->flatIndex()]);
+    };
+    capture(younger, youngerOwner);
+    assert(deps.size() == before - 1 && deps.at(old).permit == pending &&
+           olderOwner->waitingForDasicsSave && !older.hasCapturedData() &&
+           olderOwner->renamedDestIdx(0)->isReclaimBlocked());
+    capture(older, olderOwner);
+
+    // Overwrite the reserved destinations in the probe only. A translation
+    // retry must still return the original bits without a second wakeup.
+    for (auto *entry : {&younger, &older}) {
+        const auto &inst = entry->instruction();
+        const auto p = inst->renamedSrcIdx(0);
+        const auto bits = entry->capturedDasicsWord();
+        const auto &owner = entry == &younger ? youngerOwner : olderOwner;
+        const auto &ready = iq.readyInsts[owner->opClass()];
+        const auto size = ready.size();
+        core->setReg(p, ~bits, 0);
+        const auto retry = entry->dasicsSaveOperand();
+        assert(retry == bits && ready.size() == size && entry->holdsBackup());
+    }
+    assert(curTick() == now && deps.size() == before - 2);
+    std::printf("PASS reverse same-tick captures young=%llu old=%llu "
+                "phys_index=%u tick=%llu\n",
+                (unsigned long long)young, (unsigned long long)old,
+                unsigned(olderOwner->renamedDestIdx(0)->index()),
+                (unsigned long long)now);
+}
+
 // Use a real guest's live reservations for an injected, otherwise artificial
 // boundary immediately after a SAVE and before that SAVE's owner.
 extern "C" void
@@ -106,32 +227,10 @@ split_live_reservations()
     auto &rename = core->rename;
     auto &iq = core->iew.instQueue;
     auto &deps = iq.dasicsSaveDeps[0];
-    assert(deps.size() >= 3);
-    InstSeqNum selected = 0, twin = 0;
-    RegClassType bank_id = InvalidRegClass;
-    for (const auto &[sn, dep] : deps) {
-        if (!dep.borrower || dep.retired || sn == deps.rbegin()->first) {
-            continue;
-        }
-        const auto p = dep.borrower->renamedDestIdx(0);
-        for (const auto &[older, d] : deps) {
-            if (older >= sn || !d.borrower || d.retired) {
-                continue;
-            }
-            const auto other = d.borrower->renamedDestIdx(0);
-            if (p->classValue() != other->classValue() &&
-                p->index() == other->index()) {
-                selected = sn;
-                twin = older;
-                bank_id = p->classValue();
-                break;
-            }
-        }
-        if (selected) {
-            break;
-        }
-    }
-    assert(selected && twin);
+    const auto pending = InstructionQueue::SavePermit::Pending;
+    const auto [selected, twin] = liveTwins();
+    const auto bank_id =
+        deps.at(selected).borrower->renamedDestIdx(0)->classValue();
     const auto owner = deps.at(selected).owner;
     assert(owner == selected + 1);
     auto &bank = rename.borrowBanks[bank_id];
@@ -163,6 +262,13 @@ split_live_reservations()
            bank.reserved.at(p->index()) && p->isReclaimBlocked());
     assert(iq.regScoreboard[p->flatIndex()] && count_p() == 0);
 
+    // The surviving SAVE still transfers recovery even though its owner
+    // has been killed. Capture alone must not free its reservation.
+    const bool moved = rename.captureDasicsSave(0, selected);
+    iq.captureDasicsSave(0, selected);
+    assert(moved && orphan.recoveryMoved && !p->isReclaimBlocked());
+    assert(bank.reserved.at(p->index()) && count_p() == 0);
+    assert(!deps.count(selected) && deps.at(twin).permit == pending);
     rename.retireDasicsSave(0, selected);
     iq.retireDasicsSave(0, selected);
     assert(!bank.bySave.count(selected) && !bank.reserved.at(p->index()) &&
@@ -172,7 +278,8 @@ split_live_reservations()
            twin_p->isReclaimBlocked() &&
            !iq.regScoreboard[twin_p->flatIndex()]);
     assert(deps.at(twin).borrower == surviving_owner &&
-           surviving_owner->waitingForDasicsSave && !deps.at(twin).retired);
+           surviving_owner->waitingForDasicsSave &&
+           deps.at(twin).permit == pending);
     std::printf("PASS injected pre-retirement boundary save=%llu owner=%llu "
                 "retained_cross_bank_save=%llu phys_index=%u older_iq=%zu\n",
                 (unsigned long long)selected, (unsigned long long)owner,

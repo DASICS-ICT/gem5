@@ -10,18 +10,37 @@ from prefix_trace import (
 )
 
 
+def check_capture_permit(events, bank, sn, resident):
+    """Check a surviving grant even if the SAVE is subsequently squashed."""
+
+    def tick(event):
+        start = events.text.rfind("\n", 0, event.start()) + 1
+        return int(events.text[start : events.text.index(":", start)])
+
+    owner = int(sn) + 1
+    capture = events.one(rf"{bank} save-capture tid=0 sn={sn} sq=\d+ data=\S+")
+    wait = events.one(rf"{bank} borrow-wait tid=0 owner={owner}\b")
+    permit = events.one(
+        rf"{bank} borrow-release tid=0 save={sn} owner={owner}\b"
+    )
+    ordered(capture, resident, permit)
+    ordered(wait, permit)
+    require(
+        tick(capture) == tick(resident)
+        and tick(permit) == max(tick(capture), tick(wait)),
+        f"{bank} SAVE {sn} missed capture or borrower dispatch",
+    )
+
+
 def save_permit_gate(events, bank, sn, arch, retirement, resident):
     """Return the observed release gate, retaining archived retirement traces."""
     if resident.start() < retirement.start():
-        require(
-            bank == "PRF" and arch == 8,
-            f"Only s0 may transfer ownership before SAVE {sn} retires",
-        )
-        capture = events.one(
-            rf"PRF save-capture tid=0 sn={sn} sq=\d+ data=\S+"
-        )
-        ordered(capture, resident)
+        check_capture_permit(events, bank, sn, resident)
         return resident
+    require(
+        not events.require_capture,
+        f"{bank} SAVE {sn} for register {arch} waited for retirement",
+    )
     ordered(retirement, resident)
     return retirement
 

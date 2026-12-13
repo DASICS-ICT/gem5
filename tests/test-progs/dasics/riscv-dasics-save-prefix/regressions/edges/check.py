@@ -69,7 +69,7 @@ def verify_auto(out):
     )
 
 
-def verify_fault(out, nm):
+def verify_fault(out, nm, require_capture=False):
     with gzip.open(out / "owner-only/trace.gz", "rt") as lines:
         trace = "".join(
             s
@@ -102,13 +102,25 @@ def verify_fault(out, nm):
     )
     _, save, owner, p, gen = map(int, inject.groups())
     assert owner == save + 1
+    retire = one(
+        rf"^ *(\d+): \S+: FPR save-retire tid=0 sn={save} owner={owner}$"
+    )
+    resident = one(
+        rf"^ *(\d+): \S+: FPR save-resident tid=0 sn={save} owner={owner} "
+        rf"arch=8 phys={p} gen={gen} addr=(0x\w+)$"
+    )
+    if require_capture or resident.start() < retire.start():
+        capture = one(
+            rf"^ *(\d+): \S+: FPR save-capture tid=0 sn={save} "
+            rf"sq=\d+ data=0x456$"
+        )
+        assert inject.start() < capture.start() < resident.start()
+        assert int(capture[1]) == int(resident[1]) < int(retire[1])
+    else:
+        assert int(retire[1]) < int(resident[1])
     events = [
         inject,
-        one(rf"^ *(\d+): \S+: FPR save-retire tid=0 sn={save} owner={owner}$"),
-        one(
-            rf"^ *(\d+): \S+: FPR save-resident tid=0 sn={save} owner={owner} "
-            rf"arch=8 phys={p} gen={gen} addr=(0x\w+)$"
-        ),
+        *sorted((retire, resident), key=lambda match: match.start()),
         one(
             rf"^ *(\d+): \S+: FPR borrow-wait tid=0 owner={owner}"
             rf" operands_ready=1$"
@@ -133,7 +145,7 @@ def verify_fault(out, nm):
     assert pos == sorted(pos)
     assert t[1] < t[2] < t[3] == t[4] == t[5] < t[6] == t[7]
     assert not re.search(rf"PRF retire tid=0 sn={owner} ", trace)
-    slot = events[2][2]
+    slot = resident[2]
     reload = one(
         rf"^ *(\d+): \S+: FPR load-inject tid=0 sn=(\d+) owner=\d+ "
         rf"pc=0x\w+ arch=8 new={p} addr={slot} free=0$"
@@ -165,6 +177,7 @@ if __name__ == "__main__":
     parser.add_argument("auto_dir", type=Path)
     parser.add_argument("edge_dir", type=Path)
     parser.add_argument("--nm", default="riscv64-linux-gnu-nm")
+    parser.add_argument("--require-capture", action="store_true")
     args = parser.parse_args()
     verify_auto(args.auto_dir)
-    verify_fault(args.edge_dir, args.nm)
+    verify_fault(args.edge_dir, args.nm, args.require_capture)

@@ -24,7 +24,12 @@ trusted_entry:
     li      t5, prefix_callee_value
     la      t0, context_frame
     li      t1, 0x55
+#ifdef COLD_FRAME
+    /* Warm the unrelated load while leaving SAVE's translation cold. */
+    fld     ft3, 0(a4)
+#else
     sd      t1, CTX_GPR(8)(t0)
+#endif
     li      s0, prefix_caller_value
     .word   0x0010300b              /* proreg.g.i s0 */
     .globl gate_call, return_gate

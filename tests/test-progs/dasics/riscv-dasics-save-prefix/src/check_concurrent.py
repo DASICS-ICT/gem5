@@ -36,7 +36,11 @@ def check_concurrent(
     saves = {}
     owners = {}
     reserved = {}
+    abandoned = {}
+    fifo = re.compile(r"(En|De)queue (integer|float) P(\d+)\b")
+    protected = {}
     by_slot = {}
+    loads = {}
     results = {}
     guest_retired = set()
     squashed = set()
@@ -63,6 +67,16 @@ def check_concurrent(
     opener = gzip.open if trace.suffix == ".gz" else open
     with opener(trace, "rt") as stream:
         for order, line in enumerate(stream):
+            if abandoned and "queue " in line:
+                move = fifo.search(line)
+                if move:
+                    key = (
+                        "PRF" if move[2] == "integer" else "FPR",
+                        int(move[3]),
+                    )
+                    if key in abandoned:
+                        require(move[1] == "En", f"Premature reuse of {key}")
+                        saves[abandoned.pop(key)]["returned"] = order
             if "Squashing instruction PC " in line:
                 match = rob_squash.search(line)
                 require(match, f"Malformed ROB squash: {line.strip()}")
@@ -110,7 +124,9 @@ def check_concurrent(
             bank, kind, payload = match.groups()
             f = {k: int(v, 0) for k, v in fields.findall(payload)}
             sn = f.get("sn")
-            if kind == "retire":
+            if kind == "protect":
+                protected[bank, f["phys"], sn] = f["arch"]
+            elif kind == "retire":
                 guest_retired.add(f["pc"])
                 retired_sequences[sn] = f["pc"]
                 # Guest instructions have a stride of four. Internal prefixes
@@ -132,6 +148,8 @@ def check_concurrent(
                 saves[sn] = {
                     "owner": owner,
                     "key": key,
+                    "generation": f["gen"],
+                    "arch": protected[bank, f["phys"], f["gen"]],
                     "pc": f["pc"],
                     "issue": False,
                     "admit": order,
@@ -156,26 +174,77 @@ def check_concurrent(
                     f"reservations and configured cap {cap}",
                 )
                 blocked.add(bank)
-            elif kind == "save-capture":
+            elif kind == "borrow":
+                record = saves[owners[sn]]
                 require(
-                    "capture" not in saves[sn], f"SAVE {sn} captured twice"
+                    record["key"] == (bank, f["new"])
+                    and f["pc"] == record["pc"]
+                    and f["gen"] == record["generation"]
+                    and "borrow" not in record,
+                    f"Wrong or repeated Rename for borrower {sn}",
                 )
-                saves[sn]["capture"] = (order, f["data"])
+                record["borrow"] = order
+            elif kind == "borrow-wait":
+                record = saves[owners[f["owner"]]]
+                require(
+                    record["key"][0] == bank
+                    and "borrow" in record
+                    and "wait" not in record,
+                    f"Unexpected IQ waiter {f['owner']}",
+                )
+                record["wait"] = int(line.split(":", 1)[0])
+            elif kind == "save-capture":
+                record = saves[sn]
+                require(
+                    record["key"][0] == bank and "capture" not in record,
+                    f"Wrong bank or duplicate SAVE capture {sn}",
+                )
+                record["capture"] = int(line.split(":", 1)[0])
+                record["bits"] = f["data"]
+                record["sq_index"] = f["sq"]
             elif kind == "save-sq":
                 require("sq" not in saves[sn], f"SAVE {sn} published twice")
                 saves[sn]["sq"] = (f["va"], f["data"])
+                saves[sn]["published"] = order
                 if "backing" in saves[sn]:
                     require(
                         saves[sn]["sq"] == saves[sn]["backing"],
                         f"SAVE {sn} changed its captured backing",
                     )
             elif kind in ("save-retain", "save-send", "save-complete"):
-                require(kind not in saves[sn], f"Duplicate {kind} for {sn}")
-                saves[sn][kind] = order
+                record = saves[sn]
+                require(
+                    kind not in record
+                    and bank == record["key"][0]
+                    and record.get("sq_index", f["sq"]) == f["sq"],
+                    f"Incorrect SQ identity or repeated {kind} for {sn}",
+                )
+                if kind == "save-send":
+                    require(
+                        record["sq"] == (f["addr"], f["data"]),
+                        f"SAVE {sn} sent wrong address or bits",
+                    )
+                if kind == "save-complete":
+                    require(
+                        "save-send" in record, f"Unsent SAVE {sn} completed"
+                    )
+                record[kind] = order
             elif kind in ("save-retire", "save-cancel"):
                 record = saves[sn]
                 require(record["key"][0] == bank, "SAVE bank changed")
                 require(reserved[record["key"]] == sn, "Incorrect reservation")
+                require(
+                    kind not in record
+                    and (
+                        f["owner"] == record["owner"]
+                        or (
+                            kind == "save-cancel"
+                            and record.get("detached")
+                            and f["owner"] == 0
+                        )
+                    ),
+                    f"Wrong owner or repeated {kind} for SAVE {sn}",
+                )
                 record[kind] = order
                 if kind == "save-cancel":
                     record["boundary"] = f["boundary"]
@@ -185,12 +254,27 @@ def check_concurrent(
                     release(sn)
                 elif record.get("detached") and "resident" in record:
                     release(sn)
+            elif kind == "save-free":
+                record = saves[sn]
+                key = bank, f["phys"]
+                require(
+                    key == record["key"]
+                    and f["gen"] == record["generation"]
+                    and "resident" in record
+                    and "abandoned" not in record
+                    and key not in abandoned,
+                    f"Wrong or repeated abandonment of SAVE {sn}",
+                )
+                record["abandoned"] = order
+                abandoned[key] = sn
             elif kind == "borrow-undo":
                 save = owners[sn]
                 record = saves[save]
                 record["undo"] = order
                 require(
-                    record["key"] == (bank, f["phys"]), "Wrong undone owner"
+                    record["key"] == (bank, f["phys"])
+                    and record["generation"] == f["gen"],
+                    "Wrong undone owner",
                 )
             elif kind == "save-resident":
                 record = saves[sn]
@@ -203,17 +287,23 @@ def check_concurrent(
                 require(
                     f["addr"] == frame + offset
                     and record["key"] == (bank, f["phys"])
-                    and f["owner"] == owner,
+                    and f["owner"] == owner
+                    and f["gen"] == record["generation"]
+                    and reg == record["arch"]
+                    and "resident" not in record
+                    and f["addr"] not in by_slot,
                     f"Incorrect frame, physical register or owner for SAVE {sn}",
                 )
                 if early:
                     require(
-                        bank == "PRF"
-                        and reg == 8
-                        and record.get("capture", (None, None))[1] == value,
-                        f"SAVE {sn} transferred ownership without an s0 capture",
+                        record.get("capture") == int(line.split(":", 1)[0])
+                        and record["bits"] == value,
+                        f"SAVE {sn} did not transfer its captured value immediately",
                     )
                 else:
+                    require(
+                        not require_capture, f"SAVE {sn} waited for retirement"
+                    )
                     require(
                         record.get("sq") == backing,
                         f"Incorrect retired SAVE {sn} data",
@@ -228,26 +318,44 @@ def check_concurrent(
                 record = saves[f["save"]]
                 require(
                     record["owner"] == f["owner"]
+                    and bank == record["key"][0]
+                    and "wait" in record
                     and ("save-retire" in record or record.get("early"))
+                    and "save-cancel" not in record
+                    and "undo" not in record
                     and "release" not in record,
                     "Wrong or premature SAVE wakeup",
                 )
+                if record.get("early"):
+                    require(
+                        int(line.split(":", 1)[0])
+                        == max(record["wait"], record["capture"]),
+                        f"Owner {f['owner']} missed its capture permit",
+                    )
                 record["release"] = order
             elif kind == "borrow-issue":
                 record = saves[owners[f["owner"]]]
                 require(
                     record["key"] == (bank, f["phys"])
                     and "release" in record
+                    and "save-cancel" not in record
+                    and "undo" not in record
                     and not record["issue"],
                     "Wrong borrower issued",
                 )
-                record["issue"] = True
+                record["issue"] = order
+            elif kind == "load-inject":
+                loads[sn] = (bank, f["arch"], f["owner"], f["new"], f["addr"])
             elif kind == "load-result":
-                results[sn] = (f["addr"], f["value"])
+                results[sn] = (bank, f["phys"], f["addr"], f["value"])
             elif kind == "load-retire":
                 record = saves[by_slot.pop(f["addr"])]
                 require(
-                    record["backing"] == results[sn],
+                    loads[sn]
+                    == (bank, f["arch"], f["owner"], f["phys"], f["addr"])
+                    and record["key"][0] == bank
+                    and record["arch"] == f["arch"]
+                    and results[sn] == (bank, f["phys"], *record["backing"]),
                     f"Wrong restored bits at LOAD {sn}",
                 )
                 record["restored"] = True
@@ -280,8 +388,8 @@ def check_concurrent(
         symbols["prefix_pass"] in guest_retired, "Guest value checks failed"
     )
     require(
-        not reserved and not by_slot,
-        "Reservation or saved caller value remains",
+        not reserved and not by_slot and not abandoned,
+        "Reservation, abandoned physical register or saved value remains",
     )
     require(
         executions.staged or not require_capture,
@@ -289,13 +397,32 @@ def check_concurrent(
     )
     if executions.staged:
         witnesses = Counter()
+        before_translation = Counter()
+        retained = Counter()
         for sn, record in saves.items():
             bank, phys = record["key"]
+            if require_capture and "resident" in record:
+                require(
+                    "save-complete" in record and record.get("restored"),
+                    f"Unfinished backing or recovery for SAVE {sn}",
+                )
+                require(
+                    ("returned" in record)
+                    == (record["owner"] not in retired_sequences),
+                    f"SAVE {sn} returned the wrong abandoned register",
+                )
+                if "save-cancel" in record:
+                    require(
+                        "save-retain" in record, f"Lost canceled SAVE {sn}"
+                    )
+                    retained[bank] += 1
             if executions.check(
                 sn, bank, phys, record["pc"], record.get("sq")
             ):
                 if record.get("restored") and record["issue"]:
                     witnesses[bank] += 1
+                    if record["issue"] < record["published"]:
+                        before_translation[bank] += 1
         if (
             not any(limits)
             and "prefix_branch" not in symbols
@@ -304,6 +431,16 @@ def check_concurrent(
             require(
                 all(witnesses[bank] for bank in caps),
                 f"Missing GPR/FPR SAVE with restored retry: {witnesses}",
+            )
+            if require_capture:
+                require(
+                    all(before_translation[b] for b in caps),
+                    "No independent GPR/FPR issue before translation retry",
+                )
+        if require_capture:
+            print(
+                f"Borrowers issued before SQ publication: {dict(before_translation)}; "
+                f"restored canceled SAVEs: {dict(retained)}"
             )
         print(
             "Delayed SAVE retries with one PRF read, matching SQ/LOAD bits "
@@ -445,17 +582,31 @@ def check_limit_case(
             )
     else:
         fault = symbols["prefix_fault"]
-        pair = 4 if guest == "fault-pair4" else 12
+        pair = {"fault-pair4": 4, "fault-pair18": 18}.get(guest, 12)
         require(fault == start + pair * 8 + 4, "Unexpected fault position")
         trap = first_retire[symbols["prefix_trap"]]
         require(
             trap < first_retire[fault + 4] < passed,
             "Fault did not return through the trap handler",
         )
-        if guest == "fault" and limits == (2, 4):
+        if guest == "fault-pair18":
             require(
-                admitted_at_peer_limit == {"PRF", "FPR"},
-                "Both banks must admit independently at a full peer",
+                limits == (2, 4) and "FPR" in admitted_at_peer_limit,
+                "No FPR loan while the GPR bank was full after pair 18",
+            )
+        if guest == "fault" and limits == (2, 4):
+            # Early FP issue changes when the bank fills. The reverse
+            # admission is exercised independently by fault-pair18.
+            early_fp = any(
+                r["key"][0] == "FPR"
+                and "save-retire" in r
+                and r["resident"] < r["save-retire"]
+                for r in saves.values()
+            )
+            require(
+                "PRF" in admitted_at_peer_limit
+                and (early_fp or "FPR" in admitted_at_peer_limit),
+                "Missing independent admission at a full peer",
             )
         if guest == "fault-pair4":
             # At one FPR credit the post-trap borrower can only be admitted

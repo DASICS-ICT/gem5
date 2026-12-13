@@ -13,7 +13,10 @@ from prefix_trace import (
     ordered,
     require,
 )
-from save_capture import SaveExecutions
+from save_capture import (
+    SaveExecutions,
+    check_capture_permit,
+)
 
 
 def check_retained_write(events, bank, save, slot, bits, branch):
@@ -196,6 +199,7 @@ def check_retain_squash(events, case):
             r"operands_ready=[01]\b"
         )
         ordered(capture, resident, permit, redirect)
+        check_capture_permit(events, "PRF", save, resident)
         if overwritten:
             ordered(permit, issue)
         retain, sent, complete = check_retained_write(
@@ -277,11 +281,18 @@ def check_retain_squash(events, case):
         )
         ordered(resident, leave_slot, allocation, result, load_retired)
         ordered(allocation, source)
+        # The two paths exercise forwarding on opposite sides of the cache
+        # request. Historical s0-only traces used a different event name.
         forward_pattern = (
-            rf"PRF s0-forward tid=0 save={save} load={load} sq={sq_index} "
-            rf"va={slot} pa={slot} data={caller} retained=1 sent=[01]\b"
+            rf"PRF (?:save|s0)-forward tid=0 save={save} load={load} "
+            rf"sq={sq_index} va={slot} pa={slot} data={caller} "
+            r"retained=1 sent=([01])\b"
         )
-        if overwritten or re.search(forward_pattern, text):
+        if (
+            events.require_capture
+            or overwritten
+            or re.search(forward_pattern, text)
+        ):
             forward = one(forward_pattern)
             ordered(retain, forward, complete)
             ordered(forward, result)
@@ -289,6 +300,15 @@ def check_retain_squash(events, case):
                 rf"PRF load-backup tid=0 sn={load} save={save} addr={slot}\b"
             )
             ordered(leave_slot, backup, forward)
+            if events.require_capture:
+                require(
+                    int(forward[1]) == int(overwritten),
+                    "Expected both pre-send and in-flight forwarding coverage",
+                )
+            if forward[1] == "1":
+                ordered(sent, forward)
+            else:
+                ordered(forward, sent)
             if overwritten:
                 ordered(leave, complete)
             require(

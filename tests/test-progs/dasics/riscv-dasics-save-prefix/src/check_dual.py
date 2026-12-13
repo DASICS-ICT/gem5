@@ -10,7 +10,10 @@ from prefix_trace import (
     ordered,
     require,
 )
-from save_capture import save_permit_gate
+from save_capture import (
+    SaveExecutions,
+    save_permit_gate,
+)
 
 
 def check_saves(events):
@@ -24,6 +27,15 @@ def check_saves(events):
         )
     )
     require(len(requests) == 2, "Expected two SAVE requests")
+    # Both captures can occur before either SAVE retires. Track concurrent
+    # executions by sequence number, including their translation retries.
+    if events.require_capture or "PRF save-capture " in events.text:
+        executions = SaveExecutions()
+        saves = {int(request[1]) for request in requests}
+        for line in events.text.splitlines():
+            executions.observe(line, saves)
+    else:
+        executions = None
     previous_borrower = None
     generation = requests[0][5]
     for index, request in enumerate(requests):
@@ -43,6 +55,15 @@ def check_saves(events):
         )
         held = one(rf"PRF hold tid=0 sn=\d+ arch={arch} phys={physical}\b")
         store = one(rf"PRF save-sq tid=0 sn={save} va={slot} data={value}\b")
+        if executions is not None:
+            executions.check(
+                int(save),
+                "PRF",
+                int(physical),
+                int(borrower_pc, 0),
+                (int(slot, 0), int(value, 0)),
+                expected_pa=int(slot, 0),
+            )
         saved = one(rf"PRF save-retire tid=0 sn={save} owner={owner}\b")
         backed = one(
             rf"PRF save-resident tid=0 sn={save} owner={owner} "
@@ -60,6 +81,7 @@ def check_saves(events):
         )
         ordered(protected, held, request, store, saved)
         gate = save_permit_gate(events, "PRF", save, arch, saved, backed)
+        ordered(request, gate)
         ordered(backed, handoff, commit)
         ordered(saved, borrower)
         ordered(gate, permit, issue, borrower)
@@ -67,6 +89,11 @@ def check_saves(events):
             ordered(previous_borrower, borrower)
         previous_borrower = borrower
     require(events.text.count("PRF save-retire ") == 2, "Extra SAVE committed")
+    require(
+        events.text.count("PRF borrow-release ") == 2
+        and events.text.count("PRF borrow-issue ") == 2,
+        "Expected exactly one release and one issue per borrower",
+    )
     return requests[0]
 
 

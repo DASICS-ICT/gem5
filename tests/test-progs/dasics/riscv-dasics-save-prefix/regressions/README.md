@@ -29,3 +29,17 @@ faulting FPR owner must be discarded after its SAVE retires. A subsequent
 FPR owner must obtain the single credit after trap entry, retire, and leave
 the saved caller value recoverable. Passing these checks describes this O3
 profile and these guests.
+
+With capture-time issue, the `2 4` exception guest at pair 12 admits a GPR
+while the FPR bank is full. A twentieth case at pair 18 checks the opposite
+direction. Replay also supports the original 19-case archives.
+
+To check an in-flight translation across a thread-context squash and an
+ordinary load waiting for an older SAVE, use a fresh output directory.
+The guest must restore captured words in both banks. The unrelated load
+must retry once when the address becomes known.
+
+```sh
+suite=tests/test-progs/dasics/riscv-dasics-save-prefix
+PYTHON_CONFIG=/usr/bin/python3-config bash "$suite/regressions/retained/run.sh" /path/to/new-batch
+```

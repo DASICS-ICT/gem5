@@ -24,8 +24,9 @@ only after all checks pass. All cases set the GPR and FPR limits to `0 0`
 | `auto` | An uninterrupted guest exercises multiple same-cycle decisions. The checker matches decisions with next-cycle training or squash and verifies each bank's scores and free-register samples. |
 | `partial-auto` | A native probe supplies five same-cycle decisions, squashes the youngest two, and checks the remaining three train against their respective banks. |
 | `mixed-boundary` | The `mix` guest first runs to completion. A second run stops at a tick selected from its trace, where GPR and FPR borrowers share a bank-local physical index. The probe injects a squash between one SAVE and its owner, retires the surviving SAVE, and checks that the older borrower in the other bank stays blocked. |
+| `reverse-capture` | The probe uses live GPR and FPR SQ entries with the same bank-local physical index. It captures the younger first and the older second at the same tick, verifies independent issue permissions, and checks that a retry uses the original data. |
 
-The two native tests stop immediately after their assertions. Their injected
+The native tests stop immediately after their assertions. Their injected
 boundaries verify Rename and IQ bookkeeping independently of the guest's
 ability to generate that precise interleaving. To repeat the two trace checks
 on a retained output directory, run

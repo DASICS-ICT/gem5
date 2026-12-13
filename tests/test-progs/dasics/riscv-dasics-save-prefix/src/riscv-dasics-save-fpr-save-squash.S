@@ -16,6 +16,9 @@ prefix_init_slot:
     sd      t0, 0(a5)
     li      t0, 0x3ff0000000000000
     fmv.d.x ft2, t0
+#ifdef FPR_SAVE_FORWARD
+    fmv.d   ft5, ft2
+#endif
     li      t2, prefix_callee_value
     li      t0, prefix_caller_value
 prefix_caller_init:
@@ -63,11 +66,26 @@ prefix_callee_write:
      * floating-point register file with independent destinations. */
     li      t3, 7
     li      t4, 7
+#ifdef FPR_SAVE_FORWARD
+    /* The long integer chain holds retirement beyond the redirect.
+     * The independent FP chain lets the borrower write before squash,
+     * then the caller can recover from the retained, unsent SQ entry. */
+    .rept 14
+    divu    t3, t3, t4
+    .endr
+    .rept 8
+    fdiv.d  ft5, ft5, ft2, rne
+    .endr
+    feq.d   t5, ft5, ft2
+prefix_branch:
+    bnez    t5, prefix_check_callee
+#else
     .rept 10
     divu    t3, t3, t4
     .endr
 prefix_branch:
     beqz    t3, prefix_check_callee
+#endif
 prefix_writes:
 prefix_pressure_begin:
     .rept 64

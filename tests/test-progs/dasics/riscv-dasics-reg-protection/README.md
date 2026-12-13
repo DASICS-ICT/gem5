@@ -150,8 +150,10 @@ LibCfg 和 JumpCfg，并对五个数据页使用同一偏移的不同标记检�
 关闭整数借号、仅 `s0`、`s0/s1` 和全部可写 GPR。浮点候选为 `f0–f31`。
 整数池与浮点池分别预订物理号。同一池内多条 SAVE 可以同时在途，每个物理号
 在一次预订中只交给一个借用者。可用候选、Rename 带宽、ROB、IQ 和 SQ 容量
-共同限制并发度。借用指令在自己的 SAVE 成功退休且普通源操作数就绪后发射。
-LEAVE 等待本轮较老的 SAVE 退休，存储队列可继续排出已提交的写入。
+共同限制并发度。每笔 SAVE 首次把旧值锁存到自己的 SQ 项并完成恢复来源转移后，
+IQ 即解除对应借用者的 SAVE 等待。普通源和执行端口仍须就绪，目的物理号在实际
+写回后才就绪。LEAVE 只等待较老借号的恢复来源转移，恢复 LOAD 可在翻译和权限
+检查通过后从身份、槽地址和物理地址均匹配的 SQ 项转发。
 
 O3 参数 `dasicsMaxPendingBorrows = [G, F]` 分别限制整数池、浮点池的活动借号笔数。
 默认 `[0, 0]` 让两池都按可用资源借号，`[0, 2]` 只限制浮点池，`[1, 1]`
@@ -193,15 +195,15 @@ make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=fpr-fma-fre
 同时耗尽两个物理寄存器池的回归使用一个阻塞退休的加载和相互独立的整数、浮点目的写。
 检查器按动态 SAVE 序号核对预订、放行和恢复，并检查同一池及跨池的 SAVE 在 ROB 内重叠。
 默认不限额的混合用例还检查延迟翻译：每条 SAVE 首次读取旧物理号时把原始位锁存在
-自己的 SQ 项，翻译重试直接使用相同数据。借用者仍须等对应 SAVE 退休后才能发射。
+自己的 SQ 项，翻译重试直接使用相同数据。两池都须有借用者在翻译重试前发射。
 
 ```bash
 make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=concurrent
 make dasics-test TEST=riscv-dasics-save-prefix CPU=v5_full SAVE_CASE=concurrent MAX_PENDING_BORROWS="2 4"
 ```
 
-分池限额的 19 个用例可用同一入口批量运行或从原始轨迹复核。另有定向用例检查
-SAVE 先于借用者派发而退休、部分冲刷和 AUTO 训练的边界。
+分池限额的 20 个用例可用同一入口批量运行或从原始轨迹复核。另有定向用例检查
+SAVE 先于借用者派发而退休、跨池同拍反序锁存、翻译期间的非分支冲刷及 AUTO 训练。
 [限额矩阵](../riscv-dasics-save-prefix/regressions/README.md) ·
 [派发与冲刷回归](../riscv-dasics-save-prefix/regressions/edges/README.md)
 
@@ -237,8 +239,11 @@ A 栈及保存区不授予 B。输出页包含测试观察区和计算结果，�
 返回时以掩码 `0x888` 清除上述三个 LibBound 的 `valid` 位，`LibCfg` 变为 `0x332`，
 六个边界地址保留。随后恢复 A 的上下文和 `fcsr`，保留 `a0/fa0` 返回值。
 同一线程上下文的连续调用共用一个固定帧。若 A 在 `LEAVE` 后还没有读取或覆盖
-已写入帧的寄存器，下一次受保护调用可继续使用这份备份。软件须保持
-`DASICS_CONTEXT_BASE` 和该槽的内容有效，直至寄存器恢复或被覆盖。
+已写入帧的寄存器，下一次受保护调用可继续使用这份备份。直到该值恢复或被覆盖
+且在途备份写入完成，可信软件须保持 `DASICS_CONTEXT_BASE`、槽内容、读写权限和
+物理页映射稳定，并禁止 B 访问。允许 TLB 未命中。已接管恢复责任的 SAVE 可以
+跨冲刷保留原翻译并排空，普通错路存储仍撤销。带活跃保护或延迟恢复状态的线程
+不支持导出检查点或切换 CPU。
 
 ## 用例与检查
 

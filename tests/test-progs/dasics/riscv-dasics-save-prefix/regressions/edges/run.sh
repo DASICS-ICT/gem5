@@ -72,9 +72,18 @@ for pid in "$mix_pid" "$auto_pid" "$fault_pid" "$partial_pid"; do
 done
 ((rc == 0)) || exit 1
 
-run_guest mixed-boundary O3RegPressure trace.gz "$here/config.py" \
-    --case mixed-boundary --library "$out/probe.so" \
-    --trace "$out/mix/save-prefix.trace.gz" "$out/mix.elf"
+pids=()
+for label in mixed-boundary reverse-capture; do
+    run_guest "$label" O3RegPressure trace.gz "$here/config.py" \
+        --case "$label" --library "$out/probe.so" \
+        --trace "$out/mix/save-prefix.trace.gz" "$out/mix.elf" &
+    pids+=("$!")
+done
+for pid in "${pids[@]}"; do
+    wait "$pid" || rc=1
+done
+((rc == 0)) || exit 1
 grep -F 'PASS partial AUTO squash and training' "$out/partial-auto.log"
 grep -F 'PASS injected pre-retirement boundary' "$out/mixed-boundary.log"
-python3 -B "$here/check.py" --nm "${cross}nm" "$out/auto" "$out"
+grep -F 'PASS reverse same-tick captures' "$out/reverse-capture.log"
+python3 -B "$here/check.py" --require-capture --nm "${cross}nm" "$out/auto" "$out"

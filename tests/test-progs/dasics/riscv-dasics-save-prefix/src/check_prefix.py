@@ -20,6 +20,7 @@ from prefix_trace import (
     rob_squash_window,
 )
 from save_capture import (
+    check_capture_permit,
     check_save_data,
     save_permit_gate,
 )
@@ -109,6 +110,10 @@ def check_trace(events):
         trace,
     )
     if resident is None:
+        require(
+            not events.require_capture,
+            f"Captured wrong-path SAVE {save} never took ownership",
+        )
         require(not re.search(issued, trace), f"Borrower {owner} issued")
 
     branch = find(
@@ -188,6 +193,7 @@ def check_early_squash(events, inject, ready, resident, branch, hold, cancel):
         rf"PRF save-capture tid=0 sn={save} sq=\d+ data={value:#x}\b"
     )
     check_save_data(events, "PRF", save, phys, pc, slot, value)
+    check_capture_permit(events, "PRF", save, resident)
     permit = one(
         rf"PRF borrow-release tid=0 save={save} owner={owner} operands_ready=1\b"
     )
@@ -304,10 +310,22 @@ def check_retirement(events, case):
         rf"old=\d+ new={held} gen={gen}\b"
     )
     wait = one(rf"PRF borrow-wait tid=0 owner={owner} operands_ready=1\b")
-    sq = one(
-        rf"PRF save-sq tid=0 sn={save} va={pc('save_address')} "
-        rf"data={pc('caller_value')}\b"
-    )
+    if bounds or events.require_capture:
+        sq = check_save_data(
+            events,
+            "PRF",
+            save,
+            held,
+            borrower_pc,
+            symbols["prefix_save_address"],
+            symbols["prefix_caller_value"],
+        )
+    else:
+        # Some archived load traces did not enable IEW operand logging.
+        sq = one(
+            rf"PRF save-sq tid=0 sn={save} va={pc('save_address')} "
+            rf"data={pc('caller_value')}\b"
+        )
     save_retire = one(rf"PRF save-retire tid=0 sn={save} owner={owner}\b")
     release = one(
         rf"PRF borrow-release tid=0 save={save} owner={owner} operands_ready=1\b"
@@ -392,7 +410,7 @@ def check_retirement(events, case):
             check_gpr_protection(events, gen, held, saved_arch)
             check_store_reload(events, saved_arch, leave_retire)
         check_save_bounds(
-            events, borrower_pc, inject, sq, issue, owner_retire, leave_retire
+            events, borrower_pc, inject, issue, owner_retire, leave_retire
         )
         return
     if case in (
@@ -960,15 +978,10 @@ def check_bounds_setup(events):
     ordered(written, allowed)
 
 
-def check_save_bounds(
-    events, borrower_pc, inject, sq, issue, owner_retire, leave
-):
+def check_save_bounds(events, borrower_pc, inject, issue, owner_retire, leave):
     pc, one, retired = events.pc, events.one, events.retired
     save, owner, held = inject.group(1, 2, 3)
     caller, slot = pc("caller_value"), pc("save_address")
-    check_save_data(
-        events, "PRF", save, held, borrower_pc, int(slot, 0), int(caller, 0)
-    )
     index = (
         int(borrower_pc, 16) - events.symbols["prefix_pressure_begin"]
     ) // 4
@@ -978,16 +991,8 @@ def check_save_bounds(
         rf"\[tid:0\] \[sn:{owner}\]\.\n"
         rf"[^\n]*RegFile: Setting int register {held} to {owner_value:#x}\b"
     )
-    resident = one(
-        rf"PRF save-resident tid=0 sn={save} owner={owner} arch=(\d+) "
-        rf"phys={held} gen=\d+ addr={slot}\b"
-    )
-    retirement = one(rf"PRF save-retire tid=0 sn={save} owner={owner}\b")
-    gate = save_permit_gate(
-        events, "PRF", save, int(resident[1]), retirement, resident
-    )
-    ordered(inject, gate, issue, owner_write, owner_retire, leave)
-    ordered(sq, retirement, owner_retire)
+    # check_retirement already validated the gate, SQ and commit order.
+    ordered(issue, owner_write, owner_retire, leave)
     require(
         "Fault (DASICS check," not in events.text
         and events.symbols["trusted_start"]
@@ -1530,6 +1535,7 @@ def main():
             "gpr-t0",
             "fpr",
             "fpr-save-squash",
+            "fpr-save-forward",
             "fpr-fma-free0",
             "fpr-fma-free1",
             "fpr-fma-same",
@@ -1554,11 +1560,11 @@ def main():
     parser.add_argument(
         "--require-save-capture",
         action="store_true",
-        help="require first-read and replay evidence when checking an archived trace",
+        help="require capture-time release and first-read evidence on archived traces",
     )
     parser.add_argument(
         "--limit-regression",
-        choices=("mix", "branch", "fault", "fault-pair4"),
+        choices=("mix", "branch", "fault", "fault-pair4", "fault-pair18"),
         help="require the directed witnesses for a concurrent matrix guest",
     )
     parser.add_argument(
@@ -1569,18 +1575,7 @@ def main():
         help="limit pending GPR and FPR borrows per thread (0 is unlimited)",
     )
     args = parser.parse_intermixed_args()
-    if args.require_save_capture and args.case not in (
-        "concurrent",
-        "bounds",
-        "bounds-s1",
-        "gpr",
-        "gpr-t0",
-        "fpr",
-        "fpr-save-squash",
-        "retain-squash",
-        "retain-after-write",
-        "retain-before-capture",
-    ):
+    if args.require_save_capture and args.case.endswith("-store"):
         parser.error(
             "--require-save-capture is unavailable for this SAVE case"
         )
@@ -1614,27 +1609,7 @@ def main():
                 "running the probe requires gem5, config and --outdir"
             )
         trace = args.outdir / "save-prefix.trace.gz"
-        flags = "O3RegPressure,Rename,Commit,ROB,IQ,FreeList,LSQUnit"
-        if (
-            args.case == "concurrent"
-            or bounds
-            or dual
-            or fp
-            or args.case
-            in (
-                "sequential-calls",
-                "load-squash",
-                "first-rmw",
-                "first-rmw-squash",
-                "leave-squash",
-                "retain-squash",
-                "squash",
-                "retire",
-                "retain-after-write",
-                "retain-before-capture",
-            )
-        ):
-            flags += ",IEW"
+        flags = "O3RegPressure,Rename,Commit,ROB,IQ,FreeList,LSQUnit,IEW"
         if bounds or dual or fp:
             flags += ",Faults"
         config_args = (
@@ -1807,18 +1782,16 @@ def main():
                     max_loads=3,
                     require_capture=require_capture,
                 )
-                if args.case == "fpr-fma-replay":
-                    from check_fpr_replay import check_fpr_replay
-
-                    check_fpr_replay(events)
-                elif args.case == "fpr":
+                if args.case == "fpr":
                     from check_fpr_single import check_fpr_single
 
                     check_fpr_single(events)
-                elif args.case == "fpr-save-squash":
+                elif args.case in ("fpr-save-squash", "fpr-save-forward"):
                     from check_fpr_save_squash import check_fpr_save_squash
 
-                    check_fpr_save_squash(events)
+                    check_fpr_save_squash(
+                        events, forward=args.case == "fpr-save-forward"
+                    )
                 else:
                     from check_fpr_multi import check_fpr_multi
 
@@ -1830,7 +1803,11 @@ def main():
                     (line for line in stream if "PRF protect " in line), ""
                 )
                 events = RetirementTrace(
-                    first + stream.read(), symbols, fetch_stride, max_loads=2
+                    first + stream.read(),
+                    symbols,
+                    fetch_stride,
+                    max_loads=2,
+                    require_capture=require_capture,
                 )
                 check_dual(events, args.case)
             elif args.case.startswith("retain-"):
@@ -1843,7 +1820,7 @@ def main():
                     first + stream.read(),
                     symbols,
                     fetch_stride,
-                    require_capture=True,
+                    require_capture=require_capture,
                 )
                 check_retain_squash(events, args.case)
             elif bounds:
@@ -1868,12 +1845,18 @@ def main():
                     (line for line in stream if "PRF protect " in line), ""
                 )
                 events = RetirementTrace(
-                    first + stream.read(), symbols, fetch_stride
+                    first + stream.read(),
+                    symbols,
+                    fetch_stride,
+                    require_capture=require_capture,
                 )
                 check_retirement(events, args.case)
         else:
             events = RetirementTrace(
-                first + stream.read(), symbols, fetch_stride
+                first + stream.read(),
+                symbols,
+                fetch_stride,
+                require_capture=require_capture,
             )
             check_trace(events)
     return 0

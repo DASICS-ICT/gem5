@@ -49,8 +49,8 @@ else ifneq ($(filter $(FPR_COMBINATION_CASES),$(SAVE_CASE)),)
 PROGRAM := riscv-dasics-save-$(SAVE_CASE)
 else ifeq ($(SAVE_CASE),concurrent)
 PROGRAM := riscv-dasics-save-concurrent
-else ifeq ($(SAVE_CASE),fpr-save-squash)
-PROGRAM := riscv-dasics-save-fpr-save-squash
+else ifneq ($(filter fpr-save-squash fpr-save-forward,$(SAVE_CASE)),)
+PROGRAM := riscv-dasics-save-$(SAVE_CASE)
 else
 $(error Unknown SAVE_CASE=$(SAVE_CASE))
 endif
@@ -113,6 +113,9 @@ $(OUT): riscv-dasics-save-retain-squash.S
 endif
 ifeq ($(SAVE_CASE),fpr)
 CFLAGS += -DFPR_INDEX=$(FPR_INDEX)
+endif
+ifeq ($(SAVE_CASE),fpr-save-forward)
+$(OUT): riscv-dasics-save-fpr-save-squash.S
 endif
 ifneq ($(filter $(FPR_COMBINATION_CASES),$(SAVE_CASE)),)
 CFLAGS += $(CPPFLAGS)

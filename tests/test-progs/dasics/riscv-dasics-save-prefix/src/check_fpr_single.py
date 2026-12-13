@@ -54,9 +54,8 @@ def check_fpr_single(events):
         rf"arch={events.symbols['prefix_pressure_reg']} old=\d+ new={held} "
         rf"gen={saved.generation}\b"
     )
-    captured = check_save_data(
-        events, "FPR", saved.sn, held, borrow[1], slot, caller
-    )
+    if not events.require_capture:
+        check_save_data(events, "FPR", saved.sn, held, borrow[1], slot, caller)
     borrower_write = one(
         rf"Execute: Processing PC \({borrow[1]}=>\S+, "
         rf"\[tid:0\] \[sn:{saved.owner}\]\.\n"
@@ -64,12 +63,15 @@ def check_fpr_single(events):
         rf"[^\n]*RegFile: Setting float register {held} "
         rf"to {pc('pressure_value')}\b"
     )
-    ordered(
-        captured,
-        one(rf"FPR save-retire tid=0 sn={saved.sn} owner={saved.owner}\b"),
-        borrower_write,
-        one(rf"PRF retire tid=0 sn={saved.owner} pc={borrow[1]}\b"),
-    )
+    issue = one(rf"FPR borrow-issue tid=0 owner={saved.owner} phys={held}\b")
+    borrower = one(rf"PRF retire tid=0 sn={saved.owner} pc={borrow[1]}\b")
+    ordered(issue, borrower_write, borrower)
+    if events.require_capture:
+        # This ready add runs while older divides block SAVE retirement.
+        retirement = one(
+            rf"FPR save-retire tid=0 sn={saved.sn} owner={saved.owner}\b"
+        )
+        ordered(borrower_write, retirement, borrower)
     execute(
         "caller_init",
         init[1],

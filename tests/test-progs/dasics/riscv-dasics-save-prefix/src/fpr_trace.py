@@ -8,7 +8,10 @@ from prefix_trace import (
     ordered,
     require,
 )
-from save_capture import save_permit_gate
+from save_capture import (
+    SaveExecutions,
+    save_permit_gate,
+)
 
 
 class Saved(NamedTuple):
@@ -43,6 +46,13 @@ def check_spills(events, slots):
         )
     )
     require(len(requests) == len(slots), "Wrong number of saves")
+    # A translated retry can publish long after a different SAVE captured.
+    # Parse the whole window once so each read and reuse stays with its SN.
+    attempts = SaveExecutions()
+    if events.require_capture:
+        sns = {int(req[2]) for req in requests}
+        for line in events.text.splitlines():
+            attempts.observe(line, sns)
     for req in requests:
         bank, sn, owner, pc, phys, gen = req.groups()
         require(
@@ -87,6 +97,15 @@ def check_spills(events, slots):
             rf"[^\n]*Enqueue {fifo} P{handoff[1]}\b"
         )
         gate = save_permit_gate(events, bank, sn, arch, retirement, resident)
+        if events.require_capture:
+            attempts.check(
+                int(sn),
+                bank,
+                int(phys),
+                int(pc, 0),
+                (slot, value),
+                expected_pa=slot,
+            )
         ordered(protect, hold, req, sq, retirement, borrower)
         ordered(resident, handoff, commit, leave, freed)
         ordered(gate, permit, issue, borrower, leave)
