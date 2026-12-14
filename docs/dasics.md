@@ -4,7 +4,7 @@
 
 命令均在仓库根目录执行。
 
-[O3 模型与参数](../configs/dasics/README.md)
+[O3 模型与参数](../configs/dasics/README.md) · [标量寄存器保护 ISA 与微架构](dasics-register-protection-isa.md)
 
 ## 编译
 
