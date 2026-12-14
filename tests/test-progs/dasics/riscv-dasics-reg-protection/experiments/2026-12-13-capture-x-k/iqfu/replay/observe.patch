@@ -1,0 +1,308 @@
+--- a/src/cpu/o3/fu_pool.hh
++++ b/src/cpu/o3/fu_pool.hh
+@@ -177,6 +177,9 @@
+      */
+     int getUnit(OpClass capability);
+
++    // A passive snapshot, independent of the allocator's rotating cursor.
++    unsigned observedFree(OpClass op) const;
++
+     /** Frees a FU at the end of this cycle. */
+     void freeUnitNextCycle(int fu_idx);
+
+--- a/src/cpu/o3/fu_pool.cc
++++ b/src/cpu/o3/fu_pool.cc
+@@ -43,6 +43,7 @@
+ #include <sstream>
+
+ #include "cpu/func_unit.hh"
++#include "cpu/o3/chroma_iq_trace.hh"
+
+ namespace gem5
+ {
+@@ -153,6 +154,17 @@
+     }
+ }
+
++unsigned
++FUPool::observedFree(OpClass op) const
++{
++    unsigned mask = 0;
++    for (int i = 0; i < numFU && i < 32; ++i) {
++        if (!unitBusy[i] && funcUnits[i]->provides(op))
++            mask |= 1U << i;
++    }
++    return mask;
++}
++
+ bool
+ FUPool::isCapable(OpClass capability)
+ {
+@@ -206,6 +218,7 @@
+         assert(unitBusy[fu_idx]);
+
+         unitBusy[fu_idx] = false;
++        chromaTrace::trace.freed(this, fu_idx);
+     }
+ }
+
+--- a/src/cpu/o3/inst_queue.cc
++++ b/src/cpu/o3/inst_queue.cc
+@@ -77,6 +77,7 @@
+ // we open up the entire namespace std
+ using std::list;
+
++#include "cpu/o3/chroma_iq_trace.hh"
+ #include "cpu/o3/xk_measure.hh"
+
+ namespace gem5
+@@ -259,6 +260,7 @@
+       iqStats(cpu, totalWidth),
+       iqIOStats(cpu)
+ {
++    chromaTrace::trace.init(iqs, totalWidth);
+     const auto &reg_classes = params.isa[0]->regClasses();
+     // Set the number of total physical registers
+     // As the vector registers have two addressing modes, they are added twice
+@@ -780,6 +782,11 @@
+
+     auto iq = findIQ(new_inst);
+     assert(iq);
++    auto &tap = chromaTrace::trace;
++    if (tap.active()) {
++        tap.log(iqs, new_inst, iewStage, "dispatch", -1, -1, 0, 0,
++                tap.number(iq->fuPool()));
++    }
+     iq->insert(new_inst);
+
+     // Look through its source registers (physical regs), and mark any
+@@ -846,6 +853,11 @@
+
+     auto iq = findIQ(new_inst);
+     assert(iq);
++    auto &tap = chromaTrace::trace;
++    if (tap.active()) {
++        tap.log(iqs, new_inst, iewStage, "dispatch", -1, -1, 0, 0,
++                tap.number(iq->fuPool()));
++    }
+     iq->insert(new_inst);
+
+     // Have this instruction set itself as the producer of its destination
+@@ -988,6 +1000,10 @@
+     // Increment the iterator.
+     // This will avoid trying to schedule a certain op class if there are no
+     // FUs that handle it.
++    auto &tap = chromaTrace::trace;
++    const bool watch = tap.active();
++    if (watch)
++        tap.status("begin", -1, -1, 0);
+     int total_issued = 0;
+     ListOrderIt order_it = listOrder.begin();
+     ListOrderIt order_end_it = listOrder.end();
+@@ -1113,6 +1129,11 @@
+                 queueOnList[op_class] = false;
+             }
+
++            // Read the actual outcome before setIssued and clearInIQ.
++            if (watch) {
++                tap.log(iqs, issuing_inst, iewStage, "grant", total_issued,
++                        idx, issuing_inst->seqNum, 0);
++            }
+             issuing_inst->setIssued();
+ #if USE_DASICS
+             if (issuing_inst->isDasicsSaveBorrower()) {
+@@ -1148,12 +1169,29 @@
+             iqStats.issuedInstType[tid][op_class]++;
+         } else {
+             assert(idx == FUPool::NoFreeFU);
++            if (watch && (op_class == IntAluOp || op_class == IntMultOp ||
++                          op_class == IntDivOp)) {
++                // Read the failed head and the actual resident tail at
++                // this exact arbitration point. Never pop the live heap.
++                tap.log(iqs, issuing_inst, iewStage, "blocked", total_issued,
++                        idx, issuing_inst->seqNum, 0);
++                auto snapshot = readyInsts[op_class];
++                snapshot.pop();
++                unsigned rank = 0;
++                while (!snapshot.empty()) {
++                    tap.log(iqs, snapshot.top(), iewStage, "behind",
++                            total_issued, -1, issuing_inst->seqNum, ++rank);
++                    snapshot.pop();
++                }
++            }
+             iqStats.statFuBusy[op_class]++;
+             iqStats.fuBusy[tid]++;
+             ++order_it;
+         }
+     }
+
++    if (watch)
++        tap.status("end", -1, -1, total_issued);
+     iqStats.numIssuedDist.sample(total_issued);
+     iqStats.instsIssued+= total_issued;
+
+@@ -1832,6 +1870,9 @@
+                 inst->pcState(), op_class, inst->seqNum);
+
+         readyInsts[op_class].push(inst);
++        auto &tap = chromaTrace::trace;
++        if (tap.active())
++            tap.log(iqs, inst, iewStage, "ready", -1, -1, 0, 0);
+
+         // Will need to reorder the list if either a queue is not on the list,
+         // or it has an older instruction than last time.
+--- /dev/null
++++ b/src/cpu/o3/chroma_iq_trace.hh
+@@ -0,0 +1,152 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#ifndef __CPU_O3_CHROMA_IQ_TRACE_HH__
++#define __CPU_O3_CHROMA_IQ_TRACE_HH__
++
++#include <array>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <string>
++#include <vector>
++
++#include "base/logging.hh"
++#include "cpu/o3/fu_pool.hh"
++#include "sim/cur_tick.hh"
++
++// Observation-only state for one CPU. No event scheduling, functional
++// unit allocation, simulator statistics, or references to live DynInsts.
++namespace gem5::o3::chromaTrace
++{
++
++using U = unsigned long long;
++struct Span
++{
++    unsigned call;
++    U begin, end;
++};
++
++struct Trace
++{
++    FILE *out = nullptr;
++    std::array<const FUPool *, 4> pool{};
++    std::vector<Span> spans;
++    size_t index = 0;
++    U next = ~U(0);
++    unsigned width = 0;
++
++    template<class Queues>
++    void
++    init(const Queues &qs, unsigned issue_width)
++    {
++        const char *plans = std::getenv("IQFU_PLANS");
++        if (!plans)
++            return;
++        const char *k = std::getenv("XK_K");
++        const char *log = std::getenv("XK_LOG");
++        fatal_if(out || !k || !log || qs.size() < pool.size(),
++                 "Unexpected observation context");
++        width = issue_width;
++        std::ifstream bounds(std::string(plans) + "/C1" + k + ".txt");
++        Span item;
++        while (bounds >> item.call >> item.begin >> item.end) {
++            fatal_if(item.begin >= item.end ||
++                     (!spans.empty() && spans.back().end >= item.begin),
++                     "Invalid observation interval");
++            spans.push_back(item);
++        }
++        fatal_if(spans.size() != 256, "Missing observation intervals");
++        for (size_t j = 0; j < pool.size(); ++j) {
++            pool[j] = qs[j]->fuPool();
++            for (auto op : {IntAluOp, IntMultOp, IntDivOp}) {
++                fatal_if(pool[j]->observedFree(op) != 3,
++                         "Expected two shared integer FUs in each pool");
++            }
++        }
++        const auto name = std::string(log) + ".iqfu";
++        out = std::fopen(name.c_str(), "wx");
++        fatal_if(!out, "Cannot create a fresh IQ/FU trace");
++        std::fputs("tick,call,event,sn,pc,op,iq,fu,head,rank,issued_before,"
++                   "width,ready,in_iq,issued,squashed,redirect,save_wait,"
++                   "free_mask,iq0,iq1,iq2,iq3\n", out);
++        next = spans[0].begin;
++    }
++
++    bool
++    active()
++    {
++        const U now = curTick();
++        if (now < next)
++            return false;
++        while (index < spans.size() && spans[index].end < now)
++            ++index;
++        next = index < spans.size() ? spans[index].begin : ~U(0);
++        return now >= next;
++    }
++
++    int
++    number(const FUPool *p) const
++    {
++        for (unsigned j = 0; j < pool.size(); ++j)
++            if (pool[j] == p)
++                return int(j);
++        return -1;
++    }
++
++    // In arbitration records the four final fields are available IntAlu
++    // masks. For dispatch they are queue occupancies just before insert.
++    void
++    status(const char *tag, int q, int fu, int used) const
++    {
++        std::fprintf(out, "%llu,%u,%s,0,0,-,%d,%d,0,0,%d,%u,"
++                     "0,0,0,0,0,0,0,%u,%u,%u,%u\n",
++                     U(curTick()), spans[index].call, tag, q, fu, used, width,
++                     pool[0]->observedFree(IntAluOp),
++                     pool[1]->observedFree(IntAluOp),
++                     pool[2]->observedFree(IntAluOp),
++                     pool[3]->observedFree(IntAluOp));
++    }
++
++    void
++    freed(const FUPool *p, int fu)
++    {
++        if (!active())
++            return;
++        const int q = number(p);
++        if (q >= 0)
++            status("free", q, fu, -1);
++    }
++
++    template<class Queues, class Inst, class Stage>
++    void
++    log(const Queues &qs, const Inst &inst, Stage *stage,
++        const char *tag, int used, int fu, U head, unsigned rank,
++        int assigned = -1) const
++    {
++        const auto op = inst->opClass();
++        if (op != IntAluOp && op != IntMultOp && op != IntDivOp)
++            return;
++        const int j = assigned >= 0 ? assigned :
++            (inst->iq ? number(inst->iq->fuPool()) : -1);
++        const bool redirect = stage->hasOlderRedirect(inst->threadNumber,
++                                                      inst->seqNum);
++        const unsigned mask = j < 0 ? 0 : pool[j]->observedFree(op);
++        const auto value = [&](unsigned k) {
++            return assigned >= 0 ?
++                qs[k]->numEntries() - qs[k]->numFreeEntries() :
++                pool[k]->observedFree(IntAluOp);
++        };
++        std::fprintf(out, "%llu,%u,%s,%llu,%#llx,%s,%d,%d,%llu,%u,%d,%u,"
++                     "%d,%d,%d,%d,%d,%d,%u,%u,%u,%u,%u\n",
++                     U(curTick()), spans[index].call, tag, U(inst->seqNum),
++                     U(inst->pcState().instAddr()), enums::OpClassStrings[op],
++                     j, fu, head, rank, used, width, int(inst->readyToIssue()),
++                     int(inst->isInIQ()), int(inst->isIssued()),
++                     int(inst->isSquashed()), int(redirect),
++                     int(inst->waitingForDasicsSave), mask,
++                     value(0), value(1), value(2), value(3));
++    }
++};
++inline Trace trace;
++
++} // namespace gem5::o3::chromaTrace
++#endif

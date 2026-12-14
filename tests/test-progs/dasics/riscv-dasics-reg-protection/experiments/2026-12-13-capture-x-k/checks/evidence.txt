@@ -1,0 +1,23 @@
+legacy.log
+97 of 97 passed. Failed []
+PASS all 63 scalar single-register timelines vs measured baseline
+
+directed.log
+PASS 104 of 104 failed []
+
+tc.log
+PASS TC squash at tick 10434500, retained before translation {'PRF': 1, 'FPR': 7}, canceled before capture 7
+PASS TC squash at tick 10434500, retained before translation {'PRF': 1, 'FPR': 7}, canceled before capture 7
+
+zero-recheck.log
+identical windows bwaves 139392 ROI sum 41530799
+identical windows calculix 93148 ROI sum 20720807
+identical windows soplex 9596 ROI sum 3615308
+PASS: 9 controls, 21 outputs, 242136 matched call triplets, zero injected or retired prefixes.
+
+final-audit.log
+48 fixed-policy R-C pairs: {0: 37, 1: 6, -1: 5}
+Counts: {'G_reserve': 15283, 'G_charge': 14768, 'G_retire': 14439, 'G_keep': 329, 'G_send': 14768, 'G_load': 12893, 'F_reserve': 0}
+228 historical targets per policy, all call identities and charging ranks verified.
+131 primary and control simulations; 325 output comparisons.
+PASS

@@ -1,0 +1,7 @@
+workload,effect,mode,x,k,formula,roi,gate,outside,G_charge,G_retire,G_keep,G_refund,G_send,G_permit,G_issue,G_wb,G_owner_commit,G_load,G_forward,G_committed_wb_early,F_charge,F_retire,F_keep,F_refund,F_send,F_permit,F_issue,F_wb,F_owner_commit,F_load,F_forward,F_committed_wb_early
+milc,release,,0,U,R0U - C0U,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+lbm,release,,0,U,R0U - C0U,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+zeusmp,release,,0,U,R0U - C0U,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+gromacs,release,,0,U,R0U - C0U,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+hmmer,release,,0,U,R0U - C0U,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+mcf,release,,0,U,R0U - C0U,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0

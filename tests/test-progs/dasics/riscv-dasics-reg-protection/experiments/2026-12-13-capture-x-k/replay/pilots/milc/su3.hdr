@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#include "config.h"
+#include "su3.h"
+
+enum { Su3Calls = 256 };
+typedef struct {
+    su3_matrix mat;
+    double maximum;
+    double accumulated;
+} Su3State;
+
+typedef struct {
+    Su3State final;
+    long errors;
+} Su3Result;
+
+_Static_assert(sizeof(Su3State) == 160, "Unexpected input size");
+_Static_assert(sizeof(Su3Result) == 168, "Unexpected output size");
+extern double max_deviation, av_deviation;
+extern int reunit_su3(su3_matrix *);

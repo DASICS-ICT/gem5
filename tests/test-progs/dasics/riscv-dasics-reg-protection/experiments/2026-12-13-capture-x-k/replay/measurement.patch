@@ -1,0 +1,459 @@
+--- a/src/cpu/o3/rename.cc
++++ b/src/cpu/o3/rename.cc
+@@ -55,6 +55,8 @@
+ #include "debug/Rename.hh"
+ #include "params/BaseO3CPU.hh"
+
++#include "cpu/o3/xk_measure.hh"
++
+ namespace gem5
+ {
+
+@@ -98,6 +100,7 @@
+       stats(_cpu)
+ {
+ #if USE_DASICS
++    xk::policy.init(dasicsSaveProbe);
+     fatal_if(dasicsSaveProbe && numThreads != 1,
+              "The DASICS SAVE probe requires a single hardware thread");
+     fatal_if(numBorrowCandidates > UnifiedRenameMap::NumDasicsIntSaveRegs,
+@@ -503,6 +506,7 @@
+         samples.pop_back();
+     }
+     if (loans.waitingOwner > squash_seq_num) {
++        xk::policy.trace("wait_squash", tid, 0, loans.waitingOwner);
+         DPRINTF(O3RegPressure,
+                 "loan-wait-squash tid=%u sn=%llu "
+                 "boundary=%llu\n",
+@@ -514,6 +518,14 @@
+             auto &borrow = it->second;
+             if (it->first > squash_seq_num) {
+                 assert(!borrow.saveRetired);
++                // A canceled SAVE that handed recovery to the SQ is
++                // still a charged backup, independent of IQ permission.
++                xk::policy.event(borrow.recoveryMoved ?
++                    xk::Policy::Keep : xk::Policy::Refund, tid,
++                    borrow.archReg.is(IntRegClass) ? 'G' : 'F',
++                    borrow.generation, it->first, borrow.borrowerSeqNum,
++                    borrow.archReg.index(), borrow.phys->index(), 0,
++                    squash_seq_num);
+                 DPRINTF(O3RegPressure,
+                         "%s save-cancel tid=%u sn=%llu owner=%llu phys=%u "
+                         "gen=%llu boundary=%llu\n",
+@@ -529,6 +541,11 @@
+             if (borrow.borrowerSeqNum > squash_seq_num) {
+                 // The surviving SAVE still needs a retirement record, even
+                 // if its SQ value already owns recovery for this generation.
++                xk::policy.event(xk::Policy::Orphan, tid,
++                    borrow.archReg.is(IntRegClass) ? 'G' : 'F',
++                    borrow.generation, it->first, borrow.borrowerSeqNum,
++                    borrow.archReg.index(), borrow.phys->index(), 0,
++                    squash_seq_num);
+                 borrow.borrowerSeqNum = 0;
+                 if (borrow.saveRetired) {
+                     freeAbandonedBorrow(tid, it->first, borrow);
+@@ -942,8 +959,13 @@
+             const auto *bank =
+                 source ? &borrowBanks[source->classValue()] : nullptr;
+             const auto &policy = regLoanPolicies[tid].current;
+-            const uint8_t mode =
++            // In paired measurements keep the guest cfg instruction and
++            // its timing but select the effective policy at the same point.
++            const auto original =
+                 source && policy ? policy->forBank(source->classValue()) : 0;
++            const uint8_t mode = xk::policy.file ?
++                (source && source->is(IntRegClass) ? xk::policy.delay : 0) :
++                original;
+             if (source && mode == StaticInst::RegLoanPolicy::Off) {
+                 // Keep the candidate held and use the normal PRF stall below.
+                 DPRINTF(O3RegPressure,
+@@ -969,11 +991,24 @@
+                     incrFullStat(SQ);
+                     break;
+                 }
++                const auto &choice = saveCandidate(*source);
++                const char pool = source->is(IntRegClass) ? 'G' : 'F';
++                if (xk::policy.event(xk::Policy::Try, tid, pool,
++                        choice.generation, 0, inst->seqNum, source->index(),
++                        choice.phys->index(), inst->pcState().instAddr(),
++                        (unsigned(original) << 8) | mode)) {
++                    blockThisCycle = true;
++                    ++stats.fullRegistersEvents;
++                    break;
++                }
+                 const uint8_t delay =
+                     mode == StaticInst::RegLoanPolicy::Auto
+                         ? autoRegLoanDelay(inst, tid, *source)
+                         : mode;
+                 if (delay && waitForRegLoan(inst, tid, *source, delay)) {
++                    xk::policy.event(xk::Policy::Wait, tid, pool,
++                        choice.generation, 0, inst->seqNum, source->index(),
++                        choice.phys->index(), inst->pcState().instAddr());
+                     break;
+                 }
+                 const auto &candidate = saveCandidate(*source);
+@@ -983,6 +1018,10 @@
+                 borrowBanks[source->classValue()].reserve(
+                     save->seqNum, {*source, candidate.phys,
+                                    candidate.generation, inst->seqNum});
++                xk::policy.event(xk::Policy::Reserve, tid, pool,
++                    candidate.generation, save->seqNum, inst->seqNum,
++                    source->index(), candidate.phys->index(),
++                    inst->pcState().instAddr(), bank->bySave.size());
+                 DPRINTF(O3RegPressure,
+                         "%s save-inject tid=%u sn=%llu owner=%llu pc=0x%x "
+                         "phys=%u gen=%llu need=%u free=%u\n",
+@@ -1062,6 +1101,7 @@
+         auto &loans = regLoanPolicies[tid];
+         if (loans.waitingOwner == inst->seqNum) {
+             assert(!reserved);
++            xk::policy.trace("ordinary", tid, 0, inst->seqNum);
+             DPRINTF(O3RegPressure,
+                     "loan-wait-ordinary tid=%u sn=%llu "
+                     "pc=0x%x\n",
+@@ -1701,6 +1741,9 @@
+     candidate.phys = nullptr;
+     candidate.held = false;
+     borrow.recoveryMoved = true;
++    xk::policy.event(xk::Policy::Charge, tid,
++        reg.is(IntRegClass) ? 'G' : 'F', borrow.generation,
++        save_sn, borrow.borrowerSeqNum, reg.index(), borrow.phys->index());
+     DPRINTF(O3RegPressure,
+             "%s save-resident tid=%u sn=%llu owner=%llu arch=%u "
+             "phys=%u gen=%llu addr=%#x\n",
+@@ -1821,6 +1864,10 @@
+         panic_if(!borrow.recoveryMoved,
+                  "DASICS SAVE %llu retired without capture", save_sn);
+         borrow.saveRetired = true;
++        xk::policy.event(xk::Policy::Drain, tid,
++            borrow.archReg.is(IntRegClass) ? 'G' : 'F', borrow.generation,
++            save_sn, borrow.borrowerSeqNum, borrow.archReg.index(),
++            borrow.phys->index());
+         if (!borrow.borrowerSeqNum) {
+             // A squash kept SAVE but discarded its reserved destination.
+             freeAbandonedBorrow(tid, save_sn, borrow);
+--- a/src/cpu/o3/inst_queue.hh
++++ b/src/cpu/o3/inst_queue.hh
+@@ -440,6 +440,7 @@
+     enum class SavePermit
+     {
+         Pending,
++        CapturedWaitingRetire,
+         Ready,
+         Canceled
+     };
+@@ -449,7 +450,8 @@
+         DynInstPtr borrower;
+         SavePermit permit = SavePermit::Pending;
+     };
+-    void completeDasicsSaveDependency(ThreadID tid, InstSeqNum save_sn);
++    void completeDasicsSaveDependency(ThreadID tid, InstSeqNum save_sn,
++                                      bool retired);
+     // Keyed by the prefix's sequence number, in the same order as its owner.
+     std::map<InstSeqNum, DasicsSaveDependency> dasicsSaveDeps[MaxThreads];
+ #endif
+--- a/src/cpu/o3/inst_queue.cc
++++ b/src/cpu/o3/inst_queue.cc
+@@ -76,6 +76,8 @@
+ // clang complains about std::set being overloaded with Packet::set if
+ // we open up the entire namespace std
+ using std::list;
++
++#include "cpu/o3/xk_measure.hh"
+
+ namespace gem5
+ {
+@@ -1115,6 +1117,8 @@
+ #if USE_DASICS
+             if (issuing_inst->isDasicsSaveBorrower()) {
+                 assert(!issuing_inst->waitingForDasicsSave);
++                xk::policy.trace("issue", tid, issuing_inst->dasicsBorrowSave,
++                                  issuing_inst->seqNum);
+                 DPRINTF(O3RegPressure,
+                         "%s borrow-issue tid=%u owner=%llu phys=%u\n",
+                         UnifiedRenameMap::dasicsTraceBank(
+@@ -1721,18 +1725,19 @@
+ void
+ InstructionQueue::captureDasicsSave(ThreadID tid, InstSeqNum save_sn)
+ {
+-    completeDasicsSaveDependency(tid, save_sn);
++    completeDasicsSaveDependency(tid, save_sn, false);
+ }
+
+ void
+ InstructionQueue::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
+ {
+-    completeDasicsSaveDependency(tid, save_sn);
++    completeDasicsSaveDependency(tid, save_sn, true);
+ }
+
+ void
+ InstructionQueue::completeDasicsSaveDependency(ThreadID tid,
+-                                               InstSeqNum save_sn)
++                                               InstSeqNum save_sn,
++                                               bool retired)
+ {
+     auto &deps = dasicsSaveDeps[tid];
+     const auto pos = deps.find(save_sn);
+@@ -1743,7 +1748,11 @@
+     auto &dep = pos->second;
+     // A late borrower may still have an unconsumed capture permit at
+     // retirement. Neither retirement nor a retry can grant it again.
+-    if (dep.permit != SavePermit::Pending) {
++    // A squash must distinguish a still-readable P from a captured
++    // backup, even in the experiment that withholds IQ permission.
++    const auto expected = retired && xk::policy.atRetirement ?
++        SavePermit::CapturedWaitingRetire : SavePermit::Pending;
++    if (dep.permit != expected) {
+         return;
+     }
+     const auto &commit = fromCommit->commitInfo[tid];
+@@ -1752,7 +1761,12 @@
+         dep.permit = SavePermit::Canceled;
+         return;
+     }
++    if (!retired && xk::policy.atRetirement) {
++        dep.permit = SavePermit::CapturedWaitingRetire;
++        return;
++    }
+     dep.permit = SavePermit::Ready;
++    xk::policy.trace("ready", tid, save_sn, dep.owner, retired);
+     if (dep.borrower) {
+         // addIfReady erases the dependency when it releases the borrower.
+         DynInstPtr borrower = dep.borrower;
+@@ -1787,6 +1801,8 @@
+                 UnifiedRenameMap::dasicsTraceBank(inst->flattenedDestIdx(0)),
+                 inst->threadNumber, pos->first, inst->seqNum,
+                 inst->readyToIssue());
++        xk::policy.trace("permit", inst->threadNumber, pos->first,
++                          inst->seqNum, inst->readyToIssue());
+         inst->waitingForDasicsSave = false;
+         deps.erase(pos);
+     }
+--- a/src/cpu/o3/lsq_unit.cc
++++ b/src/cpu/o3/lsq_unit.cc
+@@ -76,6 +76,8 @@
+
+ #endif
+
++#include "cpu/o3/xk_measure.hh"
++
+ namespace gem5
+ {
+
+@@ -1372,6 +1374,8 @@
+                 !store_it->request()->isSplit() &&
+                 !store_it->request()->isReleased()) {
+                 store_it->retainedSave() = true;
++                xk::policy.trace("retain", lsqID, inst->seqNum,
++                                  inst->dasicsPrefixOwner);
+                 DPRINTF(O3RegPressure,
+                         "%s save-retain tid=%u sn=%llu sq=%d "
+                         "translated=%u branch=%u\n",
+@@ -1421,6 +1425,8 @@
+     if (inst->isDasicsSave()) {
+         uint64_t word;
+         memcpy(&word, storeWBIt->data(), sizeof(word));
++        xk::policy.trace("send", lsqID, inst->seqNum,
++                          inst->dasicsPrefixOwner, storeWBIt->retainedSave());
+         DPRINTF(O3RegPressure,
+                 "%s save-send tid=%u sn=%llu sq=%d addr=%#x data=%#x "
+                 "retained=%u\n",
+@@ -1552,6 +1558,8 @@
+ #if USE_DASICS
+     wakeBackupWaiters(store_inst->seqNum);
+     if (store_inst->isDasicsSave()) {
++        xk::policy.trace("complete", lsqID, store_inst->seqNum,
++                          store_inst->dasicsPrefixOwner);
+         DPRINTF(O3RegPressure,
+                 "%s save-complete tid=%u sn=%llu sq=%d retained=%u\n",
+                 UnifiedRenameMap::dasicsTraceBank(store_inst->srcRegIdx(0)),
+@@ -1889,6 +1897,8 @@
+     std::optional<RegVal> word;
+     if (source) {
+         word = source->capturedDasicsWord();
++        xk::policy.trace("forward", lsqID, tag, load->seqNum,
++                          source->request()->isSent());
+         DPRINTF(O3RegPressure,
+                 "%s save-forward tid=%u save=%llu load=%llu sq=%d va=%#x "
+                 "pa=%#x data=%#x retained=%u sent=%u\n",
+--- a/src/cpu/o3/commit.cc
++++ b/src/cpu/o3/commit.cc
+@@ -68,6 +68,8 @@
+ #include "sim/faults.hh"
+ #include "sim/full_system.hh"
+
++#include "cpu/o3/xk_measure.hh"
++
+ namespace gem5
+ {
+
+@@ -1028,6 +1030,8 @@
+                     assert(head_inst->effAddrValid());
+                     auto &feedback = toIEW->commitInfo[tid];
+                     feedback.dasicsRetiredSaves.push_back(head_inst->seqNum);
++                    xk::policy.trace("retire", tid, head_inst->seqNum,
++                                      head_inst->dasicsPrefixOwner);
+                     lastCommitedSeqNum[tid] = head_inst->seqNum;
+                     DPRINTF(O3RegPressure,
+                             "%s save-retire tid=%u sn=%llu owner=%llu\n",
+@@ -1037,7 +1041,13 @@
+                             head_inst->dasicsPrefixOwner);
+                     continue;
+                 }
++                if (head_inst->isDasicsSaveBorrower()) {
++                    xk::policy.trace("owner_commit", tid,
++                        head_inst->dasicsBorrowSave, head_inst->seqNum);
++                }
+                 if (head_inst->isDasicsLoad()) {
++                    xk::policy.trace("load", tid, head_inst->seqNum,
++                        head_inst->dasicsPrefixOwner, head_inst->effAddr);
+                     // The reloaded mapping retires normally. Execution of
+                     // the guest instruction at this PC is still pending.
+                     lastCommitedSeqNum[tid] = head_inst->seqNum;
+--- a/src/cpu/o3/iew.cc
++++ b/src/cpu/o3/iew.cc
+@@ -71,6 +71,8 @@
+ #include "params/BaseO3CPU.hh"
+ #include "sim/cur_tick.hh"
+ #include "sim/probe/probe.hh"
++
++#include "cpu/o3/xk_measure.hh"
+
+ namespace gem5
+ {
+@@ -1465,6 +1467,12 @@
+         // Notify potential listeners that execution is complete for this
+         // instruction.
+         ppToCommit->notify(inst);
++#if USE_DASICS
++        if (inst->isDasicsSaveBorrower() && inst->isExecuted() &&
++            !inst->isSquashed() && inst->getFault() == NoFault) {
++            xk::policy.trace("wb", tid, inst->dasicsBorrowSave, inst->seqNum);
++        }
++#endif
+
+         // Some instructions will be sent to commit without having
+         // executed because they need commit to handle them.
+--- /dev/null
++++ b/src/cpu/o3/xk_measure.hh
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#ifndef __CPU_O3_XK_MEASURE_HH__
++#define __CPU_O3_XK_MEASURE_HH__
++
++#include <cstdio>
++#include <cstdlib>
++#include <map>
++#include <string>
++#include <tuple>
++
++#include "base/logging.hh"
++#include "sim/cur_tick.hh"
++
++// Only one CPU and one hardware thread are used in these SE experiments.
++// The tables are attribution records, not proposed architectural state.
++namespace gem5::o3::xk
++{
++
++using U = unsigned long long;
++
++struct Ledger
++{
++    unsigned reserved = 0;
++    unsigned charged = 0;
++};
++
++struct Policy
++{
++    FILE *file = nullptr;
++    bool atRetirement = false;
++    unsigned delay = 0;
++    int limit = -1;
++    std::map<std::tuple<U, char, U>, Ledger> generations;
++
++    void
++    init(bool enabled)
++    {
++        const auto path = std::getenv("XK_LOG");
++        if (!path)
++            return;
++        fatal_if(file, "Only a single O3 CPU may record the experiment");
++        const auto setting = [](const char *key) {
++            const auto p = std::getenv(key);
++            fatal_if(!p, "Missing %s policy input", key);
++            return std::string(p);
++        };
++        auto release = setting("XK_RELEASE");
++        auto x = setting("XK_X");
++        auto k = setting("XK_K");
++        fatal_if(release != "capture" && release != "retire", "Bad release");
++        fatal_if(x != "0" && x != "1", "Bad wait");
++        fatal_if(k != "0" && k != "1" && k != "2" && k != "3" &&
++                 k != "unlimited", "Bad integer quota");
++        atRetirement = release == "retire";
++        delay = x == "1";
++        limit = k == "unlimited" ? -1 : std::stoi(k);
++        file = std::fopen(path, "wx");
++        fatal_if(!file, "Cannot create a fresh XK_LOG");
++        std::fprintf(file, "# release=%s x=%s k=%s enabled=%u\n",
++                     release.c_str(), x.c_str(), k.c_str(), unsigned(enabled));
++        std::fputs("tick,event,tid,bank,gen,save,owner,arch,phys,pc,r,c,aux\n",
++                   file);
++        std::fflush(file);
++    }
++
++    void
++    trace(const char *tag, U tid, U save, U owner, U aux = 0)
++    {
++        if (file)
++            std::fprintf(file, "%llu,%s,%llu,-,0,%llu,%llu,0,0,0,0,0,%llu\n",
++                         U(curTick()), tag, tid, save, owner, aux);
++    }
++
++    enum Kind { Try, Deny, Wait, Reserve, Charge, Refund, Keep, Orphan, Drain };
++
++    bool
++    event(Kind kind, U tid, char bank, U gen, U save, U owner, U arch,
++          U phys, U pc = 0, U aux = 0)
++    {
++        if (!file)
++            return false;
++        auto &q = generations[{tid, bank, gen}];
++        const bool capped = bank == 'G' && limit >= 0;
++        const auto full = [&] {
++            return capped && q.charged + q.reserved >= unsigned(limit);
++        };
++        if (kind == Try && full())
++            kind = Deny;
++        switch (kind) {
++          case Reserve:
++            panic_if(full(), "Budget overbooked");
++            ++q.reserved;
++            break;
++          case Charge:
++          case Refund:
++            panic_if(!q.reserved, "Unmatched reservation");
++            --q.reserved;
++            q.charged += kind == Charge;
++            break;
++          default:
++            break;
++        }
++        constexpr const char *names[] = {
++            "try", "deny", "wait", "reserve", "charge",
++            "refund", "keep", "orphan", "drain"
++        };
++        std::fprintf(file, "%llu,%s,%llu,%c,%llu,%llu,%llu,%llu,%llu,"
++                     "%#llx,%u,%u,%llu\n",
++                     U(curTick()), names[kind], tid, bank, gen, save, owner,
++                     arch, phys, pc, q.reserved, q.charged, aux);
++        return kind == Deny;
++    }
++};
++
++inline Policy policy;
++
++} // namespace gem5::o3::xk
++
++#endif

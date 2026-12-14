@@ -1,0 +1,28 @@
+{
+    "input": "../summary.csv",
+    "field": "period",
+    "delta": "OFF minus selected mode",
+    "cycles_saved": {
+        "OFF": 0,
+        "R02": -11435,
+        "R03": -20793,
+        "R0U": -24685,
+        "R12": -4102,
+        "R13": 470,
+        "R1U": -5051,
+        "C02": 5943,
+        "C03": 8129,
+        "C0U": 7611,
+        "C12": 5943,
+        "C13": -9221,
+        "C1U": -3200
+    },
+    "font": "Noto Sans CJK",
+    "matplotlib": "3.9.2",
+    "dpi": 168,
+    "missing": 0,
+    "aggregation":
+        "One deterministic run per cell, no fitted lines or confidence intervals.",
+    "alt":
+        "With capture-time issue, a third loan improves ROI by 2186 cycles for x=0 but costs 15164 cycles for x=1."
+}

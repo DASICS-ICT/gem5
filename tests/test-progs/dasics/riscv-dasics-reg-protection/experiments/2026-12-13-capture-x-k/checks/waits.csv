@@ -1,0 +1,13 @@
+mode,case,G_charge,G_wait,ordinary,wait_squash,G_refund,G_keep,g_generations
+R11,budget,2,2,0,0,0,1,2
+R11,rollback,1,1,0,0,0,0,1
+R13,budget,6,6,0,0,0,3,2
+R13,rollback,3,3,0,0,0,0,1
+R1U,budget,51,73,22,0,0,6,2
+R1U,rollback,18,24,6,0,0,0,1
+C11,budget,2,2,0,0,0,1,2
+C11,rollback,1,1,0,0,0,0,1
+C13,budget,6,6,0,0,0,3,2
+C13,rollback,3,3,0,0,0,0,1
+C1U,budget,51,55,4,0,0,6,2
+C1U,rollback,18,20,2,0,0,0,1
