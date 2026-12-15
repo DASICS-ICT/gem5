@@ -1294,14 +1294,18 @@ DynInstPtr
 CPU::makeDasicsLoad(const DynInstPtr &owner, const RegId &arch_reg,
                     Addr slot_addr, unsigned remaining_sources)
 {
+    static_assert(DynInst::MaxDasicsLoads == FetchSeqStride - 1);
+    panic_if(remaining_sources == 0 ||
+                 remaining_sources > DynInst::MaxDasicsLoads,
+             "Invalid DASICS LOAD prefix distance %u", remaining_sources);
     const auto &op = RiscvISA::dasicsLoadInst(arch_reg);
-    const uint64_t bit = uint64_t{1}
-                         << UnifiedRenameMap::dasicsMaskBit(arch_reg);
-    assert(!(owner->dasicsLoadArchMask & bit));
+    const auto id = UnifiedRenameMap::dasicsMaskBit(arch_reg);
+    assert(!owner->hasDasicsLoadFor(id));
     DynInstPtr load = makeDasicsPrefix(owner, op, remaining_sources);
     load->setDasicsLoad(slot_addr);
     load->setCanIssue();
-    owner->dasicsLoadArchMask |= bit;
+    // Prefix distances decrease with each distinct source, even on retry.
+    owner->dasicsLoadArchIds[remaining_sources - 1] = id;
     return load;
 }
 #endif

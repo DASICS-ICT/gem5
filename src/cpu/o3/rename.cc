@@ -2237,9 +2237,10 @@ Rename::renameSrcRegs(const DynInstPtr &inst, ThreadID tid)
         }
 
 #if USE_DASICS
-        if (UnifiedRenameMap::isDasicsSaveReg(flat_reg) &&
-            bits(inst->dasicsLoadArchMask,
-                 UnifiedRenameMap::dasicsMaskBit(flat_reg))) {
+        if (GEM5_UNLIKELY(TRACING_ON && debug::O3RegPressure) &&
+            UnifiedRenameMap::isDasicsSaveReg(flat_reg) &&
+            inst->hasDasicsLoadFor(
+                UnifiedRenameMap::dasicsMaskBit(flat_reg))) {
             DPRINTF(O3RegPressure,
                     "%s load-consumer tid=%u sn=%llu src=%u "
                     "phys=%u ready=%u\n",

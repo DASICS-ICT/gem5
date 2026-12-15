@@ -42,6 +42,8 @@
 #ifndef __CPU_O3_DYN_INST_HH__
 #define __CPU_O3_DYN_INST_HH__
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <list>
 #include <queue>
@@ -191,8 +193,16 @@ class DynInst : public ExecContext, public RefCounted
     {
         return lastDasicsPrefixDistance != 0;
     }
-    // Bits 1..31 represent x1..x31; bits 32..63 represent f0..f31.
-    uint64_t dasicsLoadArchMask = 0;
+    // Track injected LOADs across Rename retries for assertions and tracing.
+    // Zero is unused; x1..x31 map to 1..31 and f0..f31 to 32..63.
+    static constexpr unsigned MaxDasicsLoads = 3;
+    std::array<uint8_t, MaxDasicsLoads> dasicsLoadArchIds{};
+    bool
+    hasDasicsLoadFor(unsigned id) const
+    {
+        const auto &ids = dasicsLoadArchIds;
+        return id != 0 && std::find(ids.begin(), ids.end(), id) != ids.end();
+    }
 #endif // USE_DASICS
 
     /** InstRecord that tracks this instructions. */
