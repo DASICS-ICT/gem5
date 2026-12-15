@@ -1799,7 +1799,7 @@ std::optional<Fault>
 LSQUnit::readPendingDasicsSave(LSQRequest *request)
 {
     const auto &load = request->instruction();
-    const InstSeqNum tag = load->dasicsRestoreSave;
+    const InstSeqNum tag = load->dasicsRestoreSave();
     if (!tag && !cpu->hasPendingDasicsSaves(lsqID)) {
         return std::nullopt;
     }

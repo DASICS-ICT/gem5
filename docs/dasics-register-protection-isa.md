@@ -338,7 +338,7 @@ RISC-V 的 HLV/HLVX 也带有标量 Load 标志，当前准入逻辑未单独过
 ### 5.3 计算和 Load 的首次发射
 
 Rename 先读取源映射，再将借来的 P 绑定到目的，并将 P 标为未就绪。
-`dasicsBorrowDest` 标识目的位置，`dasicsBorrowSave` 关联提供旧值备份的 SAVE。
+`dasicsBorrowDest` 标识目的位置，`dasicsBorrowSave()` 返回为该借用者备份旧值的 SAVE 序号。
 后续独立指令可以继续 Rename。执行单元按原接口接收源和目的物理号。
 
 首次进入 IQ 就绪队列需要同时满足普通就绪条件和本笔 SAVE 的许可。计算指令由普通源唤醒，
@@ -352,11 +352,15 @@ Load 由 `MemDepUnit` 确认地址操作数和访存依赖均已满足。
 | 重定向先到 | 撤销无效借用者。调度器在选择执行单元前再次检查更老的重定向。 |
 
 发射许可只解除覆盖 P 的限制。依赖 P 的年轻指令仍等待借用者有效写回。
-普通 Load 即使借号，也没有内部恢复身份 `dasicsRestoreSave`。同一条 Load 因翻译延迟、
+普通 Load 即使借号，`dasicsRestoreSave()` 也返回 0。同一条 Load 因翻译延迟、
 部分重叠或端口反压而重试时，沿用原动态序号、目的 P、LQ 项和已消费的许可，
 无需再次注入 SAVE。顺序违例引起的重取则从新动态指令重新分配。
 
 ### 5.4 LEAVE 后的按需 LOAD
+
+每条动态指令只存一个 SAVE 序号。`isDasicsLoad()` 区分内部恢复 LOAD 和普通指令。
+内部 LOAD 的 `dasicsBorrowSave()` 始终返回 0。`dasicsRestoreSave()` 返回它在 Rename
+时关联的原 SAVE 序号。若当时备份已经排空，该接口返回 0，指令仍按内部 LOAD 处理。
 
 LEAVE 在 Rename 等待较老预订完成恢复来源转移，无需等待所有缓存写应答。
 仍在物理寄存器 P 的值直接重绑，已经备份的值恢复为帧槽来源。下表以 s0 为例。

@@ -875,7 +875,7 @@ Rename::renameInsts(ThreadID tid)
                 cpu->makeDasicsLoad(inst, source, slot, popCount(mask));
             const auto it = backups[tid].find(source);
             if (it != backups[tid].end() && it->second.valueNeeded) {
-                load->dasicsRestoreSave = it->second.save;
+                load->setDasicsRestoreSave(it->second.save);
                 DPRINTF(O3RegPressure,
                         "%s load-backup tid=%u sn=%llu save=%llu addr=%#x\n",
                         UnifiedRenameMap::dasicsTraceBank(source), tid,
@@ -1029,7 +1029,7 @@ Rename::renameInsts(ThreadID tid)
                 const auto &candidate = saveCandidate(*source);
                 const auto save =
                     cpu->makeDasicsSave(inst, *source, candidate.phys);
-                inst->dasicsBorrowSave = save->seqNum;
+                inst->setDasicsBorrowSave(save->seqNum);
                 save->markSrcRegReady(0);
                 borrowBanks[source->classValue()].reserve(
                     save->seqNum, {*source, candidate.phys,
@@ -2271,7 +2271,7 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         const auto *borrow =
             inst->borrowsDest(dest_idx)
                 ? &borrowBanks[flat_dest_regid.classValue()].bySave.at(
-                      inst->dasicsBorrowSave)
+                      inst->dasicsBorrowSave())
                 : nullptr;
         assert(!borrow || borrow->borrowerSeqNum == inst->seqNum);
         const auto rename_result =
@@ -2299,7 +2299,7 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         if (borrow) {
             auto &entry = historyBuffer[tid].front();
             entry.renameKind = RenameKind::Borrow;
-            assert(entry.borrowSaveSeqNum() == inst->dasicsBorrowSave);
+            assert(entry.borrowSaveSeqNum() == inst->dasicsBorrowSave());
             DPRINTF(O3RegPressure,
                     "%s borrow tid=%u sn=%llu pc=0x%x arch=%u old=%u "
                     "new=%u gen=%llu free=%u\n",

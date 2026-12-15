@@ -155,7 +155,8 @@ capture_live_twins()
         assert(inst->isDasicsSave() && !inst->isSquashed() &&
                inst->sqIt.dereferenceable() && &*inst->sqIt == &entry &&
                inst->dasicsPrefixOwner == owner->seqNum &&
-               owner->dasicsBorrowSave == sn && owner->waitingForDasicsSave &&
+               owner->dasicsBorrowSave() == sn &&
+               !owner->dasicsRestoreSave() && owner->waitingForDasicsSave &&
                owner->readyToIssue() && !entry.hasCapturedData() &&
                !entry.holdsBackup());
         const auto p = inst->renamedSrcIdx(0);

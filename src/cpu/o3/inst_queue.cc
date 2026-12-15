@@ -796,7 +796,7 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
         panic_if(!inserted, "Duplicate DASICS SAVE %llu", new_inst->seqNum);
     } else if (new_inst->isDasicsSaveBorrower()) {
         auto &deps = dasicsSaveDeps[new_inst->threadNumber];
-        const auto pos = deps.find(new_inst->dasicsBorrowSave);
+        const auto pos = deps.find(new_inst->dasicsBorrowSave());
         panic_if(pos == deps.end() || pos->second.owner != new_inst->seqNum ||
                      pos->second.borrower || !new_inst->waitingForDasicsSave,
                  "Unexpected DASICS SAVE borrower %llu", new_inst->seqNum);
@@ -1352,7 +1352,7 @@ InstructionQueue::enqueueReady(const DynInstPtr &ready_inst)
             return;
         }
         auto &dep = dasicsSaveDeps[ready_inst->threadNumber].at(
-            ready_inst->dasicsBorrowSave);
+            ready_inst->dasicsBorrowSave());
         assert(dep.borrower == ready_inst && !dep.normalReady);
         dep.normalReady = true;
         return;
@@ -1642,7 +1642,7 @@ InstructionQueue::doSquash(ThreadID tid)
             }
             if (squashed_inst->waitingForDasicsSave) {
                 const auto &dep =
-                    dasicsSaveDeps[tid].at(squashed_inst->dasicsBorrowSave);
+                    dasicsSaveDeps[tid].at(squashed_inst->dasicsBorrowSave());
                 regScoreboard[dest_reg->flatIndex()] =
                     dep.permit == SavePermit::Pending;
             } else {
@@ -1793,7 +1793,7 @@ void
 InstructionQueue::releaseDasicsBorrower(const DynInstPtr &inst)
 {
     auto &deps = dasicsSaveDeps[inst->threadNumber];
-    const auto pos = deps.find(inst->dasicsBorrowSave);
+    const auto pos = deps.find(inst->dasicsBorrowSave());
     assert(pos != deps.end() && pos->second.borrower == inst &&
            pos->second.permit == SavePermit::Ready);
     if (inst->isSquashed() ||

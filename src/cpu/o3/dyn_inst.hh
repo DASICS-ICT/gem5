@@ -165,14 +165,42 @@ class DynInst : public ExecContext, public RefCounted
     // Retain it while translation or a retry reuses the same memory request.
     Fault memAccessFault = NoFault;
 
-    // An owner's SAVE identity survives the issue permission it grants.
-    InstSeqNum dasicsBorrowSave = 0;
-    // A recovery LOAD may outlive or be replayed after its producing SAVE.
-    InstSeqNum dasicsRestoreSave = 0;
+  private:
+    // Only an internal recovery LOAD can carry a restore tag. A guest
+    // load can borrow a register, but never restores from its own SAVE.
+    InstSeqNum dasicsSaveSeqNum = 0;
+
+  public:
+    // The borrower's identity survives issue permission and local replay.
+    InstSeqNum
+    dasicsBorrowSave() const
+    {
+        return isDasicsLoad() ? 0 : dasicsSaveSeqNum;
+    }
+    void
+    setDasicsBorrowSave(InstSeqNum save_sn)
+    {
+        assert(!isDasicsLoad() && !isDasicsSave());
+        assert(save_sn && !dasicsSaveSeqNum);
+        dasicsSaveSeqNum = save_sn;
+    }
+    // A LOAD created after the backup drained has no pending SAVE tag.
+    InstSeqNum
+    dasicsRestoreSave() const
+    {
+        return isDasicsLoad() ? dasicsSaveSeqNum : 0;
+    }
+    void
+    setDasicsRestoreSave(InstSeqNum save_sn)
+    {
+        assert(isDasicsLoad() && !isDasicsSave());
+        assert(save_sn && !dasicsSaveSeqNum);
+        dasicsSaveSeqNum = save_sn;
+    }
     bool
     isDasicsSaveBorrower() const
     {
-        return dasicsBorrowSave != 0;
+        return dasicsBorrowSave() != 0;
     }
     // Rename admits only single-result borrowers, so the destination
     // operand index is fixed independently of the physical register.
@@ -658,6 +686,7 @@ class DynInst : public ExecContext, public RefCounted
     void
     setDasicsSave()
     {
+        assert(!isDasicsLoad() && !dasicsSaveSeqNum);
         instFlags.set(DasicsSave);
     }
     bool
@@ -674,6 +703,7 @@ class DynInst : public ExecContext, public RefCounted
     void
     setDasicsLoad(Addr slot_addr)
     {
+        assert(!isDasicsSave() && !dasicsSaveSeqNum);
         // Capture the VA at Rename for all retries. The LSQ sets EffAddrValid
         // when translation permits the memory access.
         effAddr = slot_addr;
