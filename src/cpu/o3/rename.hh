@@ -829,6 +829,9 @@ class Rename
         static std::string statusDefinitions[ThreadStatusMax];
 
         RenameStats(statistics::Group *parent);
+        void resetStats() override;
+        void recordRegShortage(ThreadID tid, InstSeqNum owner);
+        void recordRegStall();
 
         /** Stat for total number of cycles spent in each rename state */
         statistics::Vector status;
@@ -852,6 +855,9 @@ class Rename
         /** Stat for total number of times that rename runs out of free
          *  registers to use to rename. */
         statistics::Scalar fullRegistersEvents;
+        statistics::Scalar regShortageInsts;
+        statistics::Scalar regShortageCycles;
+        statistics::Scalar regStallCycles;
         /** Stat for total number of renamed destination registers. */
         statistics::Scalar renamedOperands;
         /** Stat for total number of source register rename lookups. */
@@ -876,6 +882,13 @@ class Rename
         statistics::Scalar intReturned;
         /** Number of registers freed and written back to floating point free list*/
         statistics::Scalar fpReturned;
+
+        // In-order Rename cannot retry an older owner after a younger one.
+        // Prefixes share their owner's identity, even across register banks.
+        std::array<std::optional<InstSeqNum>, MaxThreads> lastShortageOwner{};
+        // A cycle counts once across all slots and threads of this stage.
+        Tick lastShortageTick = MaxTick;
+        Tick lastStallTick = MaxTick;
     } stats;
 };
 

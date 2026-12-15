@@ -158,6 +158,14 @@ Rename::RenameStats::RenameStats(statistics::Group *parent)
                "Number of times rename has blocked due to SQ full"),
       ADD_STAT(fullRegistersEvents, statistics::units::Count::get(),
                "Number of times there has been no free registers"),
+      ADD_STAT(regShortageInsts, statistics::units::Count::get(),
+               "Dynamic instructions encountering insufficient free physical "
+               "registers, including recovery prefixes and squashed paths"),
+      ADD_STAT(regShortageCycles, statistics::units::Cycle::get(),
+               "Rename cycles observing insufficient free physical registers"),
+      ADD_STAT(regStallCycles, statistics::units::Cycle::get(),
+               "Rename cycles where a register shortage stopped at least one "
+               "thread, including policy waits and SAVE queue stalls"),
       ADD_STAT(renamedOperands, statistics::units::Count::get(),
                "Number of destination operands rename has renamed"),
       ADD_STAT(lookups, statistics::units::Count::get(),
@@ -182,10 +190,12 @@ Rename::RenameStats::RenameStats(statistics::Group *parent)
                "count of temporary serializing insts renamed"),
       ADD_STAT(skidInsts, statistics::units::Count::get(),
                "count of insts added to the skid buffer"),
-      ADD_STAT(intReturned, statistics::units::Count::get(),
-               "count of registers freed and written back to integer free list"),
+      ADD_STAT(
+          intReturned, statistics::units::Count::get(),
+          "count of registers freed and written back to integer free list"),
       ADD_STAT(fpReturned, statistics::units::Count::get(),
-               "count of registers freed and written back to floating point free list")
+               "count of registers freed and written back to floating point "
+               "free list")
 
 {
     status.init(ThreadStatusMax).flags(statistics::pdf | statistics::nozero);
@@ -219,6 +229,37 @@ Rename::RenameStats::RenameStats(statistics::Group *parent)
 
     intReturned.prereq(intReturned);
     fpReturned.prereq(fpReturned);
+}
+
+void
+Rename::RenameStats::resetStats()
+{
+    statistics::Group::resetStats();
+    lastShortageOwner = {};
+    lastShortageTick = lastStallTick = MaxTick;
+}
+
+void
+Rename::RenameStats::recordRegShortage(ThreadID tid, InstSeqNum owner)
+{
+    if (lastShortageOwner[tid] != owner) {
+        lastShortageOwner[tid] = owner;
+        ++regShortageInsts;
+    }
+    if (lastShortageTick != curTick()) {
+        lastShortageTick = curTick();
+        ++regShortageCycles;
+    }
+}
+
+void
+Rename::RenameStats::recordRegStall()
+{
+    assert(lastShortageTick == curTick());
+    if (lastStallTick != curTick()) {
+        lastStallTick = curTick();
+        ++regStallCycles;
+    }
 }
 
 void
@@ -272,6 +313,7 @@ Rename::startupStage()
 void
 Rename::clearStates(ThreadID tid)
 {
+    stats.lastShortageOwner[tid].reset();
 #if USE_DASICS
     regLoanPolicies[tid] = {};
     for (const auto &entry : backups[tid]) {
@@ -322,6 +364,7 @@ Rename::resetStage()
 
     // Grab the number of free entries directly from the stages.
     for (ThreadID tid = 0; tid < numThreads; tid++) {
+        stats.lastShortageOwner[tid].reset();
 #if USE_DASICS
         regLoanPolicies[tid] = {};
 #endif
@@ -798,6 +841,8 @@ Rename::renameInsts(ThreadID tid)
             const auto source = (*classes.at(cls))[bit % 32];
             const auto free = renameMap[tid]->numFreeEntries(cls);
             if (free == 0) {
+                stats.recordRegShortage(tid, inst->seqNum);
+                stats.recordRegStall();
                 if (GEM5_UNLIKELY(TRACING_ON && debug::O3RegProgress)) {
                     traceRegWait(inst, cls, &source);
                 }
@@ -921,6 +966,7 @@ Rename::renameInsts(ThreadID tid)
         const bool reserved = inst->isDasicsSaveBorrower();
 #endif
         if (!renameMap[tid]->canRename(inst)) {
+            stats.recordRegShortage(tid, inst->seqNum);
             if (TRACING_ON && debug::O3RegPressure) {
                 for (auto cls : {IntRegClass, FloatRegClass}) {
                     const auto need = inst->numDestRegs(cls);
@@ -969,6 +1015,8 @@ Rename::renameInsts(ThreadID tid)
             } else if (source) {
                 insts_to_rename.push_front(inst);
                 if (calcFreeSQEntries(tid) <= 0) {
+                    // Only a shortage needs this extra SQ slot for SAVE.
+                    stats.recordRegStall();
                     incrFullStat(SQ);
                     break;
                 }
@@ -977,6 +1025,7 @@ Rename::renameInsts(ThreadID tid)
                         ? autoRegLoanDelay(inst, tid, *source)
                         : mode;
                 if (delay && waitForRegLoan(inst, tid, *source, delay)) {
+                    stats.recordRegStall();
                     break;
                 }
                 const auto &candidate = saveCandidate(*source);
@@ -1010,6 +1059,7 @@ Rename::renameInsts(ThreadID tid)
             DPRINTF(Rename,
                     "Blocking due to "
                     " lack of free physical registers to rename to.\n");
+            stats.recordRegStall();
             blockThisCycle = true;
             insts_to_rename.push_front(inst);
             ++stats.fullRegistersEvents;
