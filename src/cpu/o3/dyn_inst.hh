@@ -172,9 +172,9 @@ class DynInst : public ExecContext, public RefCounted
     {
         return dasicsBorrowSave != 0;
     }
-    // A reservation supplies exactly one destination, even if its owner
-    // also has other operands. Only single-result owners are admitted.
-    uint8_t dasicsBorrowDest = 0;
+    // Rename admits only single-result borrowers, so the destination
+    // operand index is fixed independently of the physical register.
+    static constexpr unsigned dasicsBorrowDest = 0;
     bool
     borrowsDest(unsigned idx) const
     {

@@ -982,9 +982,7 @@ Rename::renameInsts(ThreadID tid)
                 }
             }
 #if USE_DASICS
-            // Admit one destination until multiple SAVE prefixes can be
-            // reserved atomically. Bind the loan to its operand index.
-            constexpr unsigned dest_idx = 0;
+            constexpr unsigned dest_idx = DynInst::dasicsBorrowDest;
             const auto source = canBorrowDest(inst)
                                     ? dasicsBorrowSource(inst, tid, dest_idx)
                                     : std::nullopt;
@@ -1031,7 +1029,6 @@ Rename::renameInsts(ThreadID tid)
                 const auto &candidate = saveCandidate(*source);
                 const auto save =
                     cpu->makeDasicsSave(inst, *source, candidate.phys);
-                inst->dasicsBorrowDest = dest_idx;
                 inst->dasicsBorrowSave = save->seqNum;
                 save->markSrcRegReady(0);
                 borrowBanks[source->classValue()].reserve(
