@@ -448,7 +448,11 @@ class InstructionQueue
         InstSeqNum owner;
         DynInstPtr borrower;
         SavePermit permit = SavePermit::Pending;
+        // The ordinary wakeup (including memory dependencies) is an
+        // event. Keep it until SAVE grants permission, in either order.
+        bool normalReady = false;
     };
+    void releaseDasicsBorrower(const DynInstPtr &inst);
     void completeDasicsSaveDependency(ThreadID tid, InstSeqNum save_sn);
     // Keyed by the prefix's sequence number, in the same order as its owner.
     std::map<InstSeqNum, DasicsSaveDependency> dasicsSaveDeps[MaxThreads];
@@ -578,6 +582,9 @@ class InstructionQueue
 
     /** Moves an instruction to the ready queue if it is ready. */
     void addIfReady(const DynInstPtr &inst);
+
+    /** Final admission for both ALU and memory ready notifications. */
+    void enqueueReady(const DynInstPtr &inst);
 
     /** Debugging function to dump all the list sizes, as well as print
      *  out the list of nonspeculative instructions.  Should not be used

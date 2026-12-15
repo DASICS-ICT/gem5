@@ -123,6 +123,23 @@ LSQUnit::recvTimingResp(PacketPtr pkt)
     if (!request->isReleased()) {
         ret = request->recvTimingResp(pkt);
     }
+#if USE_DASICS
+    else if (TRACING_ON && debug::O3RegPressure) {
+        // Observe the discarded response without consulting the recycled
+        // LQ entry or the current mapping of the original destination.
+        const auto &inst = request->instruction();
+        if (inst && inst->isLoad() && inst->isDasicsSaveBorrower()) {
+            const auto idx = inst->dasicsBorrowDest;
+            DPRINTF(
+                O3RegPressure,
+                "%s borrow-drop-response tid=%u sn=%llu phys=%u "
+                "addr=%#x\n",
+                UnifiedRenameMap::dasicsTraceBank(inst->flattenedDestIdx(idx)),
+                inst->threadNumber, inst->seqNum,
+                inst->renamedDestIdx(idx)->index(), pkt->getAddr());
+        }
+    }
+#endif
     return ret;
 }
 

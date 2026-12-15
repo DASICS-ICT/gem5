@@ -919,10 +919,8 @@ Rename::renameInsts(ThreadID tid)
             }
         }
         const bool reserved = inst->isDasicsSaveBorrower();
-#else
-        constexpr bool reserved = false;
 #endif
-        if (!reserved && !renameMap[tid]->canRename(inst)) {
+        if (!renameMap[tid]->canRename(inst)) {
             if (TRACING_ON && debug::O3RegPressure) {
                 for (auto cls : {IntRegClass, FloatRegClass}) {
                     const auto need = inst->numDestRegs(cls);
@@ -938,7 +936,12 @@ Rename::renameInsts(ThreadID tid)
                 }
             }
 #if USE_DASICS
-            const auto source = dasicsBorrowSource(inst, tid);
+            // Admit one destination until multiple SAVE prefixes can be
+            // reserved atomically. Bind the loan to its operand index.
+            constexpr unsigned dest_idx = 0;
+            const auto source = canBorrowDest(inst)
+                                    ? dasicsBorrowSource(inst, tid, dest_idx)
+                                    : std::nullopt;
             const auto *bank =
                 source ? &borrowBanks[source->classValue()] : nullptr;
             const auto &policy = regLoanPolicies[tid].current;
@@ -979,6 +982,8 @@ Rename::renameInsts(ThreadID tid)
                 const auto &candidate = saveCandidate(*source);
                 const auto save =
                     cpu->makeDasicsSave(inst, *source, candidate.phys);
+                inst->dasicsBorrowDest = dest_idx;
+                inst->dasicsBorrowSave = save->seqNum;
                 save->markSrcRegReady(0);
                 borrowBanks[source->classValue()].reserve(
                     save->seqNum, {*source, candidate.phys,
@@ -1849,45 +1854,42 @@ Rename::dasicsLoadSourceMask(const DynInstPtr &inst, ThreadID tid) const
     return mask;
 }
 
+bool
+Rename::canBorrowDest(const DynInstPtr &inst) const
+{
+    const auto &op = *inst->staticInst;
+    // Ordinary loads follow the same admission protocol as computations.
+    // Atomic sequences (including LR micro-ops) and private recovery loads
+    // have distinct issue and exception requirements.
+    if (op.isMemRef() &&
+        (!op.isLoad() || op.isStore() || op.isAtomic() || op.isPrefetch() ||
+         op.isStoreConditional() || inst->isDasicsLoad())) {
+        return false;
+    }
+    return dasicsSaveProbe && !inst->hasDasicsPrefix() &&
+           inst->numDestRegs() == 1 && inst->getFault() == NoFault &&
+           (op.isInteger() || op.isFloating()) && !op.isVector() &&
+           !op.isMatrix() && !op.isMicroop() && !op.isControl() &&
+           !op.isNop() && !op.isPseudo() && !op.requiresRenamePermission() &&
+           !op.isSerializing() && !inst->isSerializeBefore() &&
+           !inst->isSerializeAfter() && !op.isNonSpeculative() &&
+           !op.isSquashAfter() && !op.isReadBarrier() && !op.isWriteBarrier();
+}
+
 std::optional<RegId>
-Rename::dasicsBorrowSource(const DynInstPtr &inst, ThreadID tid) const
+Rename::dasicsBorrowSource(const DynInstPtr &inst, ThreadID tid,
+                           unsigned idx) const
 {
     const auto &map = *renameMap[tid];
-    if (!dasicsSaveProbe || inst->hasDasicsPrefix() ||
-        inst->numDestRegs() != 1 || inst->isMemRef() || inst->isControl() ||
-        inst->isSerializeBefore() || inst->isSerializeAfter() ||
-        inst->isNonSpeculative() || inst->isMicroop() ||
-        inst->getFault() != NoFault) {
-        return std::nullopt;
-    }
-
     const auto &isa = *inst->tcBase()->getIsaPtr();
-    const auto dest = inst->destRegIdx(0).flatten(isa);
+    const auto &operand = inst->destRegIdx(idx);
+    const auto dest = operand.flatten(isa);
     const auto cls = dest.classValue();
-    if (!UnifiedRenameMap::isDasicsSaveReg(dest) ||
+    if (!UnifiedRenameMap::isDasicsSaveReg(dest) || !dest.isRenameable() ||
         map.numFreeEntries(cls) != 0 || inst->numDestRegs(cls) != 1 ||
-        inst->destRegIdx(0).getNumPinnedWrites() || map.isContextSlot(dest) ||
+        operand.getNumPinnedWrites() || map.isContextSlot(dest) ||
         map.lookup(dest)->getNumPinnedWrites()) {
         return std::nullopt;
-    }
-    if (cls == IntRegClass) {
-        if (inst->opClass() != IntAluOp) {
-            return std::nullopt;
-        }
-    } else {
-        switch (inst->opClass()) {
-            case FloatAddOp:
-            case FloatCmpOp:
-            case FloatCvtOp:
-            case FloatMultOp:
-            case FloatMultAccOp:
-            case FloatDivOp:
-            case FloatMiscOp:
-            case FloatSqrtOp:
-                break;
-            default:
-                return std::nullopt;
-        }
     }
 
     // A speculative LEAVE followed by another PROREG may save the same P
@@ -2214,7 +2216,7 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
 
 #if USE_DASICS
         const auto *borrow =
-            inst->isDasicsSaveBorrower()
+            inst->borrowsDest(dest_idx)
                 ? &borrowBanks[flat_dest_regid.classValue()].bySave.at(
                       inst->dasicsBorrowSave)
                 : nullptr;

@@ -151,8 +151,22 @@ bool
 UnifiedRenameMap::canRename(DynInstPtr inst) const
 {
     for (int i = 0; i < renameMaps.size(); i++) {
-        if (inst->numDestRegs((RegClassType)i) >
-                renameMaps[i].numFreeEntries()) {
+        const auto cls = static_cast<RegClassType>(i);
+        auto need = inst->numDestRegs(cls);
+#if USE_DASICS
+        // RISC-V counts x0 as a typed destination but decodes it as
+        // InvalidRegClass. It never consumes an integer physical register.
+        if (need && inst->numDestRegs() == 1 &&
+            inst->destRegIdx(0).is(InvalidRegClass)) {
+            continue;
+        }
+        if (inst->isDasicsSaveBorrower() &&
+            inst->destRegIdx(inst->dasicsBorrowDest).is(cls)) {
+            assert(need);
+            --need;
+        }
+#endif
+        if (need > renameMaps[i].numFreeEntries()) {
             return false;
         }
     }

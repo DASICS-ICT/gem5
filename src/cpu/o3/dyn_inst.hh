@@ -172,6 +172,14 @@ class DynInst : public ExecContext, public RefCounted
     {
         return dasicsBorrowSave != 0;
     }
+    // A reservation supplies exactly one destination, even if its owner
+    // also has other operands. Only single-result owners are admitted.
+    uint8_t dasicsBorrowDest = 0;
+    bool
+    borrowsDest(unsigned idx) const
+    {
+        return isDasicsSaveBorrower() && dasicsBorrowDest == idx;
+    }
     bool waitingForDasicsSave = false;
     // On a generated prefix, identifies the fetched instruction it serves.
     InstSeqNum dasicsPrefixOwner = 0;

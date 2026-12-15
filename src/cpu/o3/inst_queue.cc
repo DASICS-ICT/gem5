@@ -801,13 +801,16 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
                      pos->second.borrower || !new_inst->waitingForDasicsSave,
                  "Unexpected DASICS SAVE borrower %llu", new_inst->seqNum);
         pos->second.borrower = new_inst;
-        DPRINTF(
-            O3RegPressure,
-            "%s borrow-wait tid=%u owner=%llu "
-            "operands_ready=%u\n",
-            UnifiedRenameMap::dasicsTraceBank(new_inst->flattenedDestIdx(0)),
-            new_inst->threadNumber, new_inst->seqNum,
-            new_inst->readyToIssue());
+        DPRINTF(O3RegPressure,
+                "%s borrow-wait tid=%u owner=%llu "
+                "operands_ready=%u\n",
+                UnifiedRenameMap::dasicsTraceBank(
+                    new_inst->flattenedDestIdx(new_inst->dasicsBorrowDest)),
+                new_inst->threadNumber, new_inst->seqNum,
+                new_inst->readyToIssue());
+        if (pos->second.permit == SavePermit::Ready) {
+            releaseDasicsBorrower(new_inst);
+        }
     }
 #endif
     if (new_inst->isMemRef()) {
@@ -1118,9 +1121,12 @@ InstructionQueue::scheduleReadyInsts()
                 DPRINTF(O3RegPressure,
                         "%s borrow-issue tid=%u owner=%llu phys=%u\n",
                         UnifiedRenameMap::dasicsTraceBank(
-                            issuing_inst->flattenedDestIdx(0)),
+                            issuing_inst->flattenedDestIdx(
+                                issuing_inst->dasicsBorrowDest)),
                         tid, issuing_inst->seqNum,
-                        issuing_inst->renamedDestIdx(0)->index());
+                        issuing_inst
+                            ->renamedDestIdx(issuing_inst->dasicsBorrowDest)
+                            ->index());
             }
 #endif
             ++total_issued;
@@ -1332,6 +1338,26 @@ InstructionQueue::wakeDependents(const DynInstPtr &completed_inst)
 void
 InstructionQueue::addReadyMemInst(const DynInstPtr &ready_inst)
 {
+    enqueueReady(ready_inst);
+}
+
+void
+InstructionQueue::enqueueReady(const DynInstPtr &ready_inst)
+{
+#if USE_DASICS
+    // All normal paths meet here, including direct dispatch from MemDepUnit.
+    // A local replay retains its destination and has consumed the permit.
+    if (ready_inst->waitingForDasicsSave) {
+        if (ready_inst->isSquashed()) {
+            return;
+        }
+        auto &dep = dasicsSaveDeps[ready_inst->threadNumber].at(
+            ready_inst->dasicsBorrowSave);
+        assert(dep.borrower == ready_inst && !dep.normalReady);
+        dep.normalReady = true;
+        return;
+    }
+#endif
     OpClass op_class = ready_inst->opClass();
 
     assert(op_class < Num_OpClasses);
@@ -1611,12 +1637,15 @@ InstructionQueue::doSquash(ThreadID tid)
             assert(dependGraph.empty(dest_reg->flatIndex()));
             dependGraph.clearInst(dest_reg->flatIndex());
 #if USE_DASICS
+            if (!squashed_inst->borrowsDest(dest_reg_idx)) {
+                continue;
+            }
             if (squashed_inst->waitingForDasicsSave) {
                 const auto &dep =
                     dasicsSaveDeps[tid].at(squashed_inst->dasicsBorrowSave);
                 regScoreboard[dest_reg->flatIndex()] =
                     dep.permit == SavePermit::Pending;
-            } else if (squashed_inst->isDasicsSaveBorrower()) {
+            } else {
                 // P may already hold a wrong-path result. Recovery obtains
                 // the saved value from the capture, even after writeback.
                 regScoreboard[dest_reg->flatIndex()] = false;
@@ -1754,9 +1783,39 @@ InstructionQueue::completeDasicsSaveDependency(ThreadID tid,
     }
     dep.permit = SavePermit::Ready;
     if (dep.borrower) {
-        // addIfReady erases the dependency when it releases the borrower.
+        // Copy before erasing the dependency that owns this pointer.
         DynInstPtr borrower = dep.borrower;
-        addIfReady(borrower);
+        releaseDasicsBorrower(borrower);
+    }
+}
+
+void
+InstructionQueue::releaseDasicsBorrower(const DynInstPtr &inst)
+{
+    auto &deps = dasicsSaveDeps[inst->threadNumber];
+    const auto pos = deps.find(inst->dasicsBorrowSave);
+    assert(pos != deps.end() && pos->second.borrower == inst &&
+           pos->second.permit == SavePermit::Ready);
+    if (inst->isSquashed() ||
+        iewStage->hasOlderRedirect(inst->threadNumber, inst->seqNum)) {
+        pos->second.permit = SavePermit::Canceled;
+        return;
+    }
+
+    DPRINTF(O3RegPressure,
+            "%s borrow-release tid=%u save=%llu owner=%llu "
+            "operands_ready=%u\n",
+            UnifiedRenameMap::dasicsTraceBank(
+                inst->flattenedDestIdx(inst->dasicsBorrowDest)),
+            inst->threadNumber, pos->first, inst->seqNum,
+            inst->readyToIssue());
+    const bool ready = pos->second.normalReady;
+    inst->waitingForDasicsSave = false;
+    deps.erase(pos);
+    if (ready) {
+        // MemDepUnit has already accepted the register wakeup. Repeating
+        // it here could enqueue a load twice or bypass a store dependency.
+        enqueueReady(inst);
     }
 }
 #endif
@@ -1764,33 +1823,6 @@ InstructionQueue::completeDasicsSaveDependency(ThreadID tid,
 void
 InstructionQueue::addIfReady(const DynInstPtr &inst)
 {
-#if USE_DASICS
-    if (inst->waitingForDasicsSave) {
-        if (inst->isSquashed()) {
-            return;
-        }
-
-        auto &deps = dasicsSaveDeps[inst->threadNumber];
-        const auto pos = deps.find(inst->dasicsBorrowSave);
-        assert(pos != deps.end() && pos->second.borrower == inst);
-        if (pos->second.permit != SavePermit::Ready) {
-            return;
-        }
-        if (iewStage->hasOlderRedirect(inst->threadNumber, inst->seqNum)) {
-            pos->second.permit = SavePermit::Canceled;
-            return;
-        }
-
-        DPRINTF(O3RegPressure,
-                "%s borrow-release tid=%u save=%llu owner=%llu "
-                "operands_ready=%u\n",
-                UnifiedRenameMap::dasicsTraceBank(inst->flattenedDestIdx(0)),
-                inst->threadNumber, pos->first, inst->seqNum,
-                inst->readyToIssue());
-        inst->waitingForDasicsSave = false;
-        deps.erase(pos);
-    }
-#endif
     // If the instruction now has all of its source registers
     // available, then add it to the list of ready instructions.
     if (inst->readyToIssue()) {
@@ -1807,25 +1839,7 @@ InstructionQueue::addIfReady(const DynInstPtr &inst)
             return;
         }
 
-        OpClass op_class = inst->opClass();
-
-        assert(op_class < Num_OpClasses);
-
-        DPRINTF(IQ, "Instruction is ready to issue, putting it onto "
-                "the ready list, PC %s opclass:%i [sn:%llu].\n",
-                inst->pcState(), op_class, inst->seqNum);
-
-        readyInsts[op_class].push(inst);
-
-        // Will need to reorder the list if either a queue is not on the list,
-        // or it has an older instruction than last time.
-        if (!queueOnList[op_class]) {
-            addToOrderList(op_class);
-        } else if (readyInsts[op_class].top()->seqNum  <
-                   (*readyIt[op_class]).oldestInst) {
-            listOrder.erase(readyIt[op_class]);
-            addToOrderList(op_class);
-        }
+        enqueueReady(inst);
     }
 }
 

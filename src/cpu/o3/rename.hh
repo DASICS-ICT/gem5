@@ -249,9 +249,11 @@ class Rename
 #if USE_DASICS
     /** Distinct readable context-backed sources, in DASICS CSR mask order. */
     uint64_t dasicsLoadSourceMask(const DynInstPtr &inst, ThreadID tid) const;
-    /** Select an eligible committed hold from the configured candidates. */
+    /** Exclude owners requiring a different dispatch or replay protocol. */
+    bool canBorrowDest(const DynInstPtr &inst) const;
+    /** Select a committed hold from the requested destination's bank. */
     std::optional<RegId> dasicsBorrowSource(const DynInstPtr &inst,
-                                            ThreadID tid) const;
+                                            ThreadID tid, unsigned idx) const;
     /** Time a loan from the first eligible cycle without reserving it. */
     bool waitForRegLoan(const DynInstPtr &inst, ThreadID tid,
                         const RegId &source, uint8_t delay);
