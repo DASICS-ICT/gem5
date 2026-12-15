@@ -1916,11 +1916,18 @@ Rename::canBorrowDest(const DynInstPtr &inst) const
          op.isStoreConditional() || inst->isDasicsLoad())) {
         return false;
     }
+    // A link or a scalar result read from a vector uses the ordinary IQ
+    // path. Select the pool by the actual destination in dasicsBorrowSource.
+    // Vector configuration also changes decode state. Table jumps have
+    // no explicit target operand and require a second fetch.
+    if (op.opClass() == SimdConfigOp ||
+        (op.isIndirectCtrl() && inst->numSrcRegs() == 0)) {
+        return false;
+    }
     return dasicsSaveProbe && !inst->hasDasicsPrefix() &&
            inst->numDestRegs() == 1 && inst->getFault() == NoFault &&
-           (op.isInteger() || op.isFloating()) && !op.isVector() &&
-           !op.isMatrix() && !op.isMicroop() && !op.isControl() &&
-           !op.isNop() && !op.isPseudo() && !op.requiresRenamePermission() &&
+           !op.isMatrix() && !op.isMicroop() && !op.isNop() &&
+           !op.isPseudo() && !op.requiresRenamePermission() &&
            !op.isSerializing() && !inst->isSerializeBefore() &&
            !inst->isSerializeAfter() && !op.isNonSpeculative() &&
            !op.isSquashAfter() && !op.isReadBarrier() && !op.isWriteBarrier();
