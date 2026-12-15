@@ -158,7 +158,6 @@ def template VConfExecute {{
     %(class_name)s::execute(ExecContext *xc,
         trace::InstRecord *traceData) const
     {
-        auto tc = xc->tcBase();
         bool set_dirty = false;
         bool check_vill = false;
         Fault update_fault = updateVPUStatus(
@@ -169,7 +168,9 @@ def template VConfExecute {{
         %(op_rd)s;
         %(code)s;
 
-        tc->setMiscReg(MISCREG_VSTART, 0);
+        // Let O3 defer the reset until retirement, so a squashed
+        // configuration instruction cannot clear the prior vstart.
+        xc->setMiscReg(MISCREG_VSTART, 0);
 
         VTYPE new_vtype = getNewVtype(Vtype, requested_vtype);
         vlmax = new_vtype.vill ? 0 : getVlmax(new_vtype, vlen);
