@@ -1916,12 +1916,10 @@ Rename::canBorrowDest(const DynInstPtr &inst) const
          op.isStoreConditional() || inst->isDasicsLoad())) {
         return false;
     }
-    // A link or a scalar result read from a vector uses the ordinary IQ
+    // Links and scalar vector results (including VL) use the ordinary IQ
     // path. Select the pool by the actual destination in dasicsBorrowSource.
-    // Vector configuration also changes decode state. Table jumps have
-    // no explicit target operand and require a second fetch.
-    if (op.opClass() == SimdConfigOp ||
-        (op.isIndirectCtrl() && inst->numSrcRegs() == 0)) {
+    // Table jumps have no explicit target operand and need a second fetch.
+    if (op.isIndirectCtrl() && inst->numSrcRegs() == 0) {
         return false;
     }
     return dasicsSaveProbe && !inst->hasDasicsPrefix() &&
