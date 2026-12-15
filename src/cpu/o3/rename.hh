@@ -411,8 +411,14 @@ class Rename
         RenameKind renameKind;
         /** Whether the old RAT entry supplied zero for source reads. */
         bool prevUnreadable : 1;
-        /** Matching reservation when this entry renamed a borrowed PR. */
-        InstSeqNum borrowSave = 0;
+
+        /** CPU::makeDasicsSave reserves the slot just before its borrower. */
+        InstSeqNum
+        borrowSaveSeqNum() const
+        {
+            assert(renameKind == RenameKind::Borrow && instSeqNum > 1);
+            return instSeqNum - 1;
+        }
 #endif
     };
 

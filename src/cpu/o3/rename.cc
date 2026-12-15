@@ -1415,7 +1415,7 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
 #if USE_DASICS
             if (borrowed) {
                 const auto &bank = borrowBanks[hb_it->archReg.classValue()];
-                const auto &borrow = bank.bySave.at(hb_it->borrowSave);
+                const auto &borrow = bank.bySave.at(hb_it->borrowSaveSeqNum());
                 assert(hb_it->newPhysReg == borrow.phys &&
                        hb_it->instSeqNum == borrow.borrowerSeqNum);
                 // The reservation tracks whether the saved value has moved
@@ -1503,7 +1503,7 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
             UnifiedRenameMap::isDasicsSaveReg(entry.archReg);
         if (entry.renameKind == RenameKind::Borrow) {
             auto &bank = borrowBanks[entry.archReg.classValue()];
-            const auto it = bank.bySave.find(entry.borrowSave);
+            const auto it = bank.bySave.find(entry.borrowSaveSeqNum());
             assert(it != bank.bySave.end() && it->second.saveRetired &&
                    it->second.borrowerSeqNum == entry.instSeqNum);
             // P is an ordinary destination. The superseded borrower mapping
@@ -2299,7 +2299,7 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
         if (borrow) {
             auto &entry = historyBuffer[tid].front();
             entry.renameKind = RenameKind::Borrow;
-            entry.borrowSave = inst->dasicsBorrowSave;
+            assert(entry.borrowSaveSeqNum() == inst->dasicsBorrowSave);
             DPRINTF(O3RegPressure,
                     "%s borrow tid=%u sn=%llu pc=0x%x arch=%u old=%u "
                     "new=%u gen=%llu free=%u\n",
