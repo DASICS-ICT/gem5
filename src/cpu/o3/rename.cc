@@ -558,7 +558,7 @@ Rename::squash(const InstSeqNum &squash_seq_num, ThreadID tid)
                         "gen=%llu boundary=%llu\n",
                         UnifiedRenameMap::dasicsTraceBank(borrow.archReg()),
                         tid, it->first, borrow.borrowerSeqNum(it->first),
-                        borrow.phys->index(), borrow.generation,
+                        borrow.phys->index(), borrowGeneration(borrow),
                         squash_seq_num);
                 if (borrow.recoveryMoved) {
                     freeAbandonedBorrow(tid, it->first, borrow);
@@ -959,7 +959,8 @@ Rename::renameInsts(ThreadID tid)
                         "save=%llu owner=%llu gen=%llu\n",
                         UnifiedRenameMap::dasicsTraceBank(borrow.archReg()),
                         tid, inst->seqNum, it->first,
-                        borrow.borrowerSeqNum(it->first), borrow.generation);
+                        borrow.borrowerSeqNum(it->first),
+                        borrowGeneration(borrow));
                 insts_to_rename.push_front(inst);
                 break;
             }
@@ -1428,7 +1429,7 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
                         UnifiedRenameMap::dasicsTraceBank(hb_it->archReg), tid,
                         hb_it->instSeqNum, hb_it->archReg.index(),
                         hb_it->newPhysReg->index(),
-                        hb_it->prevPhysReg->index(), borrow.generation,
+                        hb_it->prevPhysReg->index(), borrowGeneration(borrow),
                         renameMap[tid]->numFreeEntries(
                             hb_it->archReg.classValue()));
             } else
@@ -1716,12 +1717,11 @@ Rename::BorrowBank::reserve(InstSeqNum save_sn, const RegId &source,
                             SaveCandidate &candidate)
 {
     assert(!full());
-    panic_if(candidate.state != CandidateState::Held,
+    panic_if(candidate.state != CandidateState::Held ||
+                 !candidate.validGeneration(save_sn),
              "Unavailable candidate for DASICS SAVE %llu", save_sn);
     const auto inserted =
-        bySave
-            .try_emplace(save_sn, source, candidate.phys, candidate.generation)
-            .second;
+        bySave.try_emplace(save_sn, source, candidate.phys).second;
     panic_if(!inserted, "Duplicate DASICS SAVE %llu", save_sn);
     candidate.state = CandidateState::Reserved;
 }
@@ -1733,7 +1733,7 @@ Rename::reservedCandidate(InstSeqNum save_sn, const PendingBorrow &borrow)
     panic_if(borrow.recoveryMoved ||
                  candidate.state != CandidateState::Reserved ||
                  candidate.phys != borrow.phys ||
-                 candidate.generation != borrow.generation,
+                 !candidate.validGeneration(save_sn),
              "Invalid protected mapping for DASICS SAVE %llu", save_sn);
     return candidate;
 }
@@ -1771,7 +1771,7 @@ Rename::moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
             "phys=%u gen=%llu addr=%#x\n",
             UnifiedRenameMap::dasicsTraceBank(reg), tid, save_sn,
             borrow.borrowerSeqNum(save_sn), reg.index(), borrow.phys->index(),
-            borrow.generation, cpu->dasicsContextSlotAddr(tid, reg));
+            candidate.generation, cpu->dasicsContextSlotAddr(tid, reg));
 }
 
 bool
@@ -1867,7 +1867,7 @@ Rename::freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
     assert(borrow.recoveryMoved && !borrow.phys->isReclaimBlocked());
     DPRINTF(O3RegPressure, "%s save-free tid=%u sn=%llu phys=%u gen=%llu\n",
             UnifiedRenameMap::dasicsTraceBank(borrow.archReg()), tid, save_sn,
-            borrow.phys->index(), borrow.generation);
+            borrow.phys->index(), borrowGeneration(borrow));
     freeingInProgress[tid].push_back(borrow.phys);
 }
 
@@ -2313,15 +2313,15 @@ Rename::renameDestRegs(const DynInstPtr &inst, ThreadID tid)
             auto &entry = historyBuffer[tid].front();
             entry.renameKind = RenameKind::Borrow;
             assert(entry.borrowSaveSeqNum() == inst->dasicsBorrowSave());
-            DPRINTF(O3RegPressure,
-                    "%s borrow tid=%u sn=%llu pc=0x%x arch=%u old=%u "
-                    "new=%u gen=%llu free=%u\n",
-                    UnifiedRenameMap::dasicsTraceBank(flat_dest_regid), tid,
-                    inst->seqNum, inst->pcState().instAddr(),
-                    flat_dest_regid.index(),
-                    rename_result.prevPhysReg->index(),
-                    rename_result.newPhysReg->index(), borrow->generation,
-                    map->numFreeEntries(flat_dest_regid.classValue()));
+            DPRINTF(
+                O3RegPressure,
+                "%s borrow tid=%u sn=%llu pc=0x%x arch=%u old=%u "
+                "new=%u gen=%llu free=%u\n",
+                UnifiedRenameMap::dasicsTraceBank(flat_dest_regid), tid,
+                inst->seqNum, inst->pcState().instAddr(),
+                flat_dest_regid.index(), rename_result.prevPhysReg->index(),
+                rename_result.newPhysReg->index(), borrowGeneration(*borrow),
+                map->numFreeEntries(flat_dest_regid.classValue()));
         } else if (inst->isDasicsLoad()) {
             assert(!rename_result.prevPhysReg &&
                    UnifiedRenameMap::isDasicsSaveReg(flat_dest_regid) &&

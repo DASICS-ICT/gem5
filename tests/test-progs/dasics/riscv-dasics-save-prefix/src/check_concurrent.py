@@ -141,6 +141,7 @@ def check_concurrent(
                     "Duplicate SAVE or owner",
                 )
                 require(key not in reserved, f"{key} lent twice at SAVE {sn}")
+                require(0 < f["gen"] < sn, f"Invalid generation for SAVE {sn}")
                 require(
                     f["free"] == 0 and owner == sn + 1,
                     "Unexpected SAVE prefix",
@@ -164,6 +165,13 @@ def check_concurrent(
                 require(
                     not caps[bank] or live <= caps[bank],
                     f"SAVE {sn} used {live} {bank} entries, cap {caps[bank]}",
+                )
+            elif kind == "leave-wait":
+                record = saves[f["save"]]
+                require(
+                    bank == record["key"][0]
+                    and f["gen"] == record["generation"],
+                    f"Wrong generation at LEAVE for SAVE {f['save']}",
                 )
             elif kind == "loan-cap":
                 live = occupancy(bank)
@@ -247,6 +255,10 @@ def check_concurrent(
                 )
                 record[kind] = order
                 if kind == "save-cancel":
+                    require(
+                        f["gen"] == record["generation"],
+                        f"Wrong generation at cancellation of SAVE {sn}",
+                    )
                     record["boundary"] = f["boundary"]
                     require(
                         sn > f["boundary"], f"Canceled surviving SAVE {sn}"

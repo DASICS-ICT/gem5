@@ -607,6 +607,12 @@ class Rename
         PhysRegIdPtr phys = nullptr;
         InstSeqNum generation = 0;
         CandidateState state = CandidateState::Inactive;
+
+        bool
+        validGeneration(InstSeqNum save_sn) const
+        {
+            return generation && generation < save_sn;
+        }
     };
     std::array<SaveCandidate, UnifiedRenameMap::NumDasicsSaveRegs> candidates;
 
@@ -616,12 +622,11 @@ class Rename
         return candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
     }
 
-    // Each SAVE reserves one distinct physical register. Keep its generation
-    // and source independent of any later change to a candidate mapping.
+    // The source candidate keeps its generation until LEAVE retires.
+    // Capture detaches P, so the reservation still needs its own P.
     struct PendingBorrow
     {
         PhysRegIdPtr phys;
-        InstSeqNum generation;
         // DASICS mask bit of the protected source, not the destination.
         uint8_t archId;
         // A surviving SAVE keeps its reservation even if its owner is gone.
@@ -630,11 +635,8 @@ class Rename
         // After capture, even a squash cannot return recovery to P.
         bool recoveryMoved = false;
 
-        PendingBorrow(const RegId &reg, PhysRegIdPtr phys,
-                      InstSeqNum generation)
-            : phys(phys),
-              generation(generation),
-              archId(UnifiedRenameMap::dasicsMaskBit(reg))
+        PendingBorrow(const RegId &reg, PhysRegIdPtr phys)
+            : phys(phys), archId(UnifiedRenameMap::dasicsMaskBit(reg))
         {
             assert(reg.getNumPinnedWrites() == 0 && archReg() == reg);
         }
@@ -653,6 +655,12 @@ class Rename
         /** Return the live owner of this SAVE, or zero after its squash. */
         InstSeqNum borrowerSeqNum(InstSeqNum save_sn) const;
     };
+    InstSeqNum
+    borrowGeneration(const PendingBorrow &borrow)
+    {
+        return saveCandidate(borrow.archReg()).generation;
+    }
+
     SaveCandidate &reservedCandidate(InstSeqNum save_sn,
                                      const PendingBorrow &borrow);
     void moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
