@@ -1269,7 +1269,6 @@ CPU::makeDasicsPrefix(const DynInstPtr &owner, const StaticInstPtr &op,
     const auto &pc = owner->pcState();
     DynInstPtr prefix = new (arrays)
         DynInst(arrays, op, nullptr, pc, pc, owner->seqNum - distance, this);
-    prefix->dasicsPrefixOwner = owner->seqNum;
     prefix->setTid(owner->threadNumber);
     prefix->setThreadState(owner->thread);
     prefix->setInstListIt(instList.insert(owner->getInstListIt(), prefix));
@@ -1286,6 +1285,7 @@ CPU::makeDasicsSave(const DynInstPtr &borrower, const RegId &arch_reg,
     DynInstPtr save =
         makeDasicsPrefix(borrower, RiscvISA::dasicsSaveInst(arch_reg), 1);
     save->setDasicsSave();
+    assert(save->dasicsPrefixOwner() == borrower->seqNum);
     save->renamedSrcIdx(0, old_phys);
     return save;
 }
@@ -1303,6 +1303,7 @@ CPU::makeDasicsLoad(const DynInstPtr &owner, const RegId &arch_reg,
     assert(!owner->hasDasicsLoadFor(id));
     DynInstPtr load = makeDasicsPrefix(owner, op, remaining_sources);
     load->setDasicsLoad(slot_addr);
+    assert(load->dasicsPrefixOwner() == owner->seqNum);
     load->setCanIssue();
     // Prefix distances decrease with each distinct source, even on retry.
     owner->dasicsLoadArchIds[remaining_sources - 1] = id;

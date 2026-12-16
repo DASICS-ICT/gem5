@@ -791,7 +791,7 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
 #if USE_DASICS
     if (new_inst->isDasicsSave()) {
         auto &deps = dasicsSaveDeps[new_inst->threadNumber];
-        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner, nullptr};
+        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner(), nullptr};
         const bool inserted = deps.emplace(new_inst->seqNum, dep).second;
         panic_if(!inserted, "Duplicate DASICS SAVE %llu", new_inst->seqNum);
     } else if (new_inst->isDasicsSaveBorrower()) {

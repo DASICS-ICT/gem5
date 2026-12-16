@@ -154,7 +154,8 @@ capture_live_twins()
         const auto &owner = deps.at(sn).borrower;
         assert(inst->isDasicsSave() && !inst->isSquashed() &&
                inst->sqIt.dereferenceable() && &*inst->sqIt == &entry &&
-               inst->dasicsPrefixOwner == owner->seqNum &&
+               inst->dasicsPrefixOwner() == owner->seqNum &&
+               owner->dasicsPrefixOwner() == 0 &&
                owner->dasicsBorrowSave() == sn &&
                !owner->dasicsRestoreSave() && owner->waitingForDasicsSave &&
                owner->readyToIssue() && !entry.hasCapturedData() &&

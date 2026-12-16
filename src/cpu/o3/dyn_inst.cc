@@ -429,6 +429,21 @@ DynInst::trap(const Fault &fault)
 }
 
 #if USE_DASICS
+InstSeqNum
+DynInst::dasicsPrefixOwner() const
+{
+    if (!isDasicsSave() && !isDasicsLoad()) {
+        return 0;
+    }
+
+    // Fetch numbers are aligned. All prefixes occupy the intervening
+    // sequence numbers immediately below their owner's number.
+    static_assert(isPowerOf2(CPU::FetchSeqStride));
+    const auto owner = roundUp(seqNum, CPU::FetchSeqStride);
+    assert(owner > seqNum);
+    return owner;
+}
+
 Fault
 DynInst::deferMemAccessFault(const Fault &check_fault)
 {

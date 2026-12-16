@@ -375,7 +375,10 @@ LEAVE 在 Rename 等待较老预订完成恢复来源转移，无需等待所有
 `dasicsLoadSourceMask` 按不同且可见的源寄存器去重，先于原指令的目的分配检查。
 x8 与 f8 为两个源。三源浮点 FMA 最多需要三条恢复 LOAD。每笔恢复需要普通物理号和
 加载队列资源，资源不足时等待，不递归借号。gem5 的 `FetchSeqStride=4` 为内部前缀
-保留三个序号位置，前缀不推进客体 PC。该编号方法无需复制到 RTL。
+保留三个序号位置，前缀不推进客体 PC。对内部 SAVE 和 LOAD，`dasicsPrefixOwner()`
+将前缀序号向上对齐到取指步长，得到它所服务的客体序号。普通客体即使带有前缀，
+该查询也返回 0。恢复 LOAD 关联的原 SAVE 序号仍由 `dasicsRestoreSave()` 单独提供。
+该编号方法无需复制到 RTL。
 
 恢复访问经过正常的翻译、读权限和顺序检查。原 SAVE 的写请求仍在 SQ 中时，
 `LSQUnit::readPendingDasicsSave` 核对线程、架构寄存器、原 SAVE 身份、帧、地址空间、

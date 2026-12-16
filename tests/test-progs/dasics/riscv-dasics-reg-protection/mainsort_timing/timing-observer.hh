@@ -220,7 +220,8 @@ retire(const DynInstPtr &inst)
     const Addr pc = inst->pcState().instAddr();
     if (inst->isDasicsSave()) {
         std::fprintf(t.saves, "%llu,%llu,%#llx,%llu\n", U(inst->seqNum),
-                     U(inst->dasicsPrefixOwner), U(pc), U(curTick()));
+                     U(std::invoke(&DynInst::dasicsPrefixOwner, *inst)), U(pc),
+                     U(curTick()));
         return;
     }
     if (inst->isDasicsLoad()) {

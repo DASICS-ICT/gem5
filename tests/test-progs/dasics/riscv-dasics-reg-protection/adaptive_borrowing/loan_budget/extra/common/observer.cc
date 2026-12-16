@@ -44,7 +44,8 @@ observe(const DynInstPtr &inst)
         const RegId reg = save ? inst->srcRegIdx(0) : inst->destRegIdx(0);
         const auto phys =
             save ? inst->renamedSrcIdx(0) : inst->renamedDestIdx(0);
-        record(inst, save ? "SAVE" : "LOAD", inst->dasicsPrefixOwner,
+        record(inst, save ? "SAVE" : "LOAD",
+               std::invoke(&o3::DynInst::dasicsPrefixOwner, *inst),
                reg.is(IntRegClass) ? "G" : "F", reg.index(), phys->index(),
                inst->effAddr);
         return;

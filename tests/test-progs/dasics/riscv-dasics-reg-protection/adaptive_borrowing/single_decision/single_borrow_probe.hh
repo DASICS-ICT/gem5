@@ -167,7 +167,7 @@ class SingleBorrowProbe
     retired(const DynInstPtr &inst)
     {
         if (!log || inst->pcState().instAddr() != pc ||
-            inst->dasicsPrefixOwner) {
+            std::invoke(&DynInst::dasicsPrefixOwner, *inst)) {
             return;
         }
         ++ordinal;

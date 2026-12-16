@@ -56,7 +56,8 @@ observe(const DynInstPtr &inst)
     const bool save = inst->isDasicsSave();
     if (save || inst->isDasicsLoad()) {
         const auto &reg = save ? inst->srcRegIdx(0) : inst->destRegIdx(0);
-        record(inst, stage, save ? "SAVE" : "LOAD", inst->dasicsPrefixOwner,
+        record(inst, stage, save ? "SAVE" : "LOAD",
+               std::invoke(&o3::DynInst::dasicsPrefixOwner, *inst),
                reg.is(IntRegClass) ? "G" : "F");
         return;
     }

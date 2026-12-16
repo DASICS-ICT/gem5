@@ -1034,7 +1034,7 @@ Commit::commitInsts()
                             UnifiedRenameMap::dasicsTraceBank(
                                 head_inst->srcRegIdx(0)),
                             tid, head_inst->seqNum,
-                            head_inst->dasicsPrefixOwner);
+                            head_inst->dasicsPrefixOwner());
                     continue;
                 }
                 if (head_inst->isDasicsLoad()) {
@@ -1047,7 +1047,7 @@ Commit::commitInsts()
                             UnifiedRenameMap::dasicsTraceBank(
                                 head_inst->flattenedDestIdx(0)),
                             tid, head_inst->seqNum,
-                            head_inst->dasicsPrefixOwner,
+                            head_inst->dasicsPrefixOwner(),
                             head_inst->flattenedDestIdx(0).index(),
                             head_inst->renamedDestIdx(0)->index(),
                             head_inst->effAddr);

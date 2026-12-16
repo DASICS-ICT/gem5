@@ -211,8 +211,8 @@ class DynInst : public ExecContext, public RefCounted
         return isDasicsSaveBorrower() && dasicsBorrowDest == idx;
     }
     bool waitingForDasicsSave = false;
-    // On a generated prefix, identifies the fetched instruction it serves.
-    InstSeqNum dasicsPrefixOwner = 0;
+    /** Sequence number of the guest served by this SAVE or LOAD, else zero. */
+    InstSeqNum dasicsPrefixOwner() const;
     // Distance from this guest to its last injected prefix. Zero means none;
     // decreasing distances preserve program order across Rename retries.
     uint8_t lastDasicsPrefixDistance = 0;

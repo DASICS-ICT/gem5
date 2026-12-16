@@ -4,8 +4,10 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 
+#include "cpu/o3/cpu.hh"
 #include "cpu/o3/dyn_inst.hh"
 #include "gem5/asm/riscv/dasics_frame.h"
 #include "sim/cur_tick.hh"
@@ -93,6 +95,19 @@ snapshot(const DynInstPtr &inst, const char *event)
     }
 }
 
+// Older budget models stored the address in each mapping. Fixed-frame
+// models derive the same address from the current thread and register.
+Addr
+mappingSlot(const auto &inst, const auto &mapping)
+{
+    if constexpr (requires { mapping.slotAddr; }) {
+        return mapping.slotAddr;
+    } else {
+        return inst->cpu->dasicsContextSlotAddr(inst->threadNumber,
+                                                mapping.archReg);
+    }
+}
+
 void
 retire(const DynInstPtr &inst)
 {
@@ -101,7 +116,8 @@ retire(const DynInstPtr &inst)
     }
     const Addr pc = inst->pcState().instAddr();
 
-    if (inst->dasicsPrefixOwner) {
+    const auto owner = std::invoke(&o3::DynInst::dasicsPrefixOwner, *inst);
+    if (owner) {
         const bool saving = inst->isDasicsSave();
         need(saving || inst->isDasicsLoad(), inst, "unknown generated prefix");
         const RegId &reg =
@@ -121,13 +137,12 @@ retire(const DynInstPtr &inst)
             v = {inst->seqNum, generation,    occurrences[current], current,
                  measuring,    inst->effAddr, unsigned(p)};
             liveMask |= bit;
-            row(inst, "save", &v, a, p, inst->dasicsPrefixOwner);
+            row(inst, "save", &v, a, p, owner);
         } else {
             need((liveMask & bit) && !(protectedMask & bit) &&
                      v.slot == inst->effAddr,
                  inst, "LOAD without matching backing version");
-            row(inst, "load", &v, a, inst->renamedDestIdx(0)->index(),
-                inst->dasicsPrefixOwner);
+            row(inst, "load", &v, a, inst->renamedDestIdx(0)->index(), owner);
             liveMask &= ~bit;
         }
         return;
@@ -174,7 +189,8 @@ retire(const DynInstPtr &inst)
                 need((SavedMask & bit) && m.unreadable, inst,
                      "unexpected PROREG mask");
                 if (!m.physReg) {
-                    need((liveMask & bit) && versions[a].slot == m.slotAddr,
+                    need((liveMask & bit) &&
+                             versions[a].slot == mappingSlot(inst, m),
                          inst, "unmatched reprotected memory mapping");
                 } else {
                     need(!(liveMask & bit), inst,
@@ -195,7 +211,8 @@ retire(const DynInstPtr &inst)
                 const unsigned a = m.archReg.index();
                 if (!m.physReg) {
                     const uint32_t bit = uint32_t(1) << a;
-                    need((liveMask & bit) && versions[a].slot == m.slotAddr,
+                    need((liveMask & bit) &&
+                             versions[a].slot == mappingSlot(inst, m),
                          inst, "LEAVE restored unexpected memory mapping");
                     memoryMask |= bit;
                 }

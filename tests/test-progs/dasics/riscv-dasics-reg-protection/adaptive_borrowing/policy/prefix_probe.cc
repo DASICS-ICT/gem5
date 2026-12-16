@@ -42,7 +42,7 @@ record(const DynInstPtr &inst)
                  uint64_t(curTick()), retired ? "retire" : "inject",
                  save ? "SAVE" : "LOAD", reg.is(IntRegClass) ? "G" : "F",
                  int(reg.index()), uint64_t(inst->seqNum),
-                 uint64_t(inst->dasicsPrefixOwner),
+                 uint64_t(std::invoke(&o3::DynInst::dasicsPrefixOwner, *inst)),
                  uint64_t(inst->pcState().instAddr()));
     ++events;
 }

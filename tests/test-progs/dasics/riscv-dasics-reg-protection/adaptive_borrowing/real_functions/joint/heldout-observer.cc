@@ -36,7 +36,8 @@ void
 retire(const DynInstPtr &inst)
 {
     const Addr pc = inst->pcState().instAddr();
-    if (pc == boundary && !inst->dasicsPrefixOwner) {
+    if (pc == boundary &&
+        !std::invoke(&o3::DynInst::dasicsPrefixOwner, *inst)) {
         ++visits;
         if (visits == beginVisit) {
             measuring = true;
@@ -56,7 +57,8 @@ retire(const DynInstPtr &inst)
     const bool saving = inst->isDasicsSave();
     if (saving || inst->isDasicsLoad()) {
         const auto &reg = saving ? inst->srcRegIdx(0) : inst->destRegIdx(0);
-        event(inst, saving ? "SAVE" : "LOAD", inst->dasicsPrefixOwner,
+        event(inst, saving ? "SAVE" : "LOAD",
+              std::invoke(&o3::DynInst::dasicsPrefixOwner, *inst),
               reg.is(IntRegClass) ? "G" : "F");
         return;
     }
