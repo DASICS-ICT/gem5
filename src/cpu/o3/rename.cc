@@ -87,6 +87,7 @@ std::string Rename::RenameStats::statusDefinitions[ThreadStatusMax] = {
 Rename::Rename(CPU *_cpu, const BaseO3CPUParams &params)
     :
 #if USE_DASICS
+      committedCandidates(params.numThreads),
       dasicsSaveProbe(params.dasicsSaveProbe),
       numBorrowCandidates(params.dasicsNumBorrowCandidates),
 #endif
@@ -1035,7 +1036,7 @@ Rename::renameInsts(ThreadID tid)
                 const auto save = cpu->makeDasicsSave(inst, reg, source->phys);
                 inst->setDasicsBorrowSave(save->seqNum);
                 save->markSrcRegReady(0);
-                bank->reserve(save->seqNum, *source, saveCandidate(reg));
+                bank->reserve(save->seqNum, *source, saveCandidate(reg, tid));
                 DPRINTF(O3RegPressure,
                         "%s save-inject tid=%u sn=%llu owner=%llu pc=0x%x "
                         "phys=%u gen=%llu need=%u free=%u\n",
@@ -1501,9 +1502,9 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
 
         ++stats.committedMaps;
 #if USE_DASICS
-        const bool candidate_reg =
-            dasicsSaveProbe &&
-            UnifiedRenameMap::isDasicsSaveReg(entry.archReg);
+        auto *candidate = UnifiedRenameMap::isDasicsSaveReg(entry.archReg)
+                              ? &saveCandidate(entry.archReg, tid)
+                              : nullptr;
         if (entry.renameKind == RenameKind::Borrow) {
             auto &bank = borrowBanks[entry.archReg.classValue()];
             const auto it = bank.bySave.find(entry.borrowSaveSeqNum());
@@ -1519,20 +1520,21 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
         }
         if (entry.renameKind == RenameKind::Proreg) {
             assert(entry.newPhysReg == prev_reg);
-            if (candidate_reg) {
+            if (candidate) {
                 // A new round can protect an unconsumed memory-backed value.
-                auto &candidate = saveCandidate(entry.archReg);
-                auto &bank = borrowBanks[entry.archReg.classValue()];
-                assert(!candidate.isProtected());
-                assert(!bank.generation ||
-                       bank.generation == entry.instSeqNum);
-                bank.generation = entry.instSeqNum;
-                candidate.state = CandidateState::Protected;
+                assert(!candidate->isProtected());
+                if (dasicsSaveProbe) {
+                    auto &bank = borrowBanks[entry.archReg.classValue()];
+                    assert(!bank.generation ||
+                           bank.generation == entry.instSeqNum);
+                    bank.generation = entry.instSeqNum;
+                }
+                candidate->state = prev_reg ? CandidateState::ProtectedP
+                                            : CandidateState::ProtectedSlot;
             }
             if (!prev_reg) {
                 continue;
             }
-            prev_reg->setReclaimBlocked(true);
             if (TRACING_ON && debug::O3RegPressure) {
                 DPRINTF(O3RegPressure,
                         "%s protect tid=%u sn=%llu "
@@ -1543,28 +1545,28 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
             }
             continue;
         }
-        if (entry.renameKind == RenameKind::Leave && candidate_reg) {
-            auto &candidate = saveCandidate(entry.archReg);
+        if (entry.renameKind == RenameKind::Leave && candidate) {
             const auto cls = entry.archReg.classValue();
             auto &bank = borrowBanks[cls];
             // The speculative slot may already belong to the next call.
-            assert(bank.validGeneration(entry.instSeqNum) &&
-                   candidate.isProtected());
-            assert(!entry.newPhysReg ||
-                   (entry.newPhysReg->is(cls) &&
-                    entry.newPhysReg->isReclaimBlocked()));
-            assert(candidate.state != CandidateState::Held ||
-                   entry.newPhysReg);
-            assert(candidate.state != CandidateState::Reserved);
-            candidate = {};
+            assert(!dasicsSaveProbe || bank.validGeneration(entry.instSeqNum));
+            const bool slot =
+                candidate->state == CandidateState::ProtectedSlot;
+            panic_if(!candidate->isProtected() ||
+                         candidate->state == CandidateState::Reserved ||
+                         slot != (entry.newPhysReg == nullptr) ||
+                         (entry.newPhysReg && !entry.newPhysReg->is(cls)),
+                     "Invalid DASICS LEAVE mapping tid=%u sn=%llu arch=%u",
+                     tid, entry.instSeqNum, entry.archReg.index());
+            *candidate = {};
 
             // LEAVE emits contiguous history entries per bank. Retire its
             // last member before a same-cycle PROREG can start a new round.
             const auto next = std::next(history.rbegin());
-            if (next == history.rend() ||
-                next->instSeqNum != entry.instSeqNum ||
-                next->renameKind != RenameKind::Leave ||
-                !next->archReg.is(cls)) {
+            if (dasicsSaveProbe && (next == history.rend() ||
+                                    next->instSeqNum != entry.instSeqNum ||
+                                    next->renameKind != RenameKind::Leave ||
+                                    !next->archReg.is(cls))) {
                 bank.generation = 0;
             }
         }
@@ -1576,7 +1578,6 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
                     prev_reg ? int(prev_reg->index()) : -1);
         } else if (entry.renameKind == RenameKind::Leave) {
             // The restored register remains mapped after its protection ends.
-            entry.newPhysReg->setReclaimBlocked(false);
             if (TRACING_ON && debug::O3RegPressure) {
                 DPRINTF(O3RegPressure,
                         "%s release tid=%u sn=%llu "
@@ -1592,8 +1593,8 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
         if (!prev_reg) {
             // Superseding a memory-backed mapping releases no physical ID.
             auto it = backups[tid].find(entry.archReg);
-            if (it != backups[tid].end() && entry.newPhysReg &&
-                !saveCandidate(entry.archReg).isProtected()) {
+            if (it != backups[tid].end() && entry.newPhysReg && candidate &&
+                !candidate->isProtected()) {
                 // A committed LOAD or overwrite consumes the old value.
                 // A pending write still owns its slot until its response.
                 if (it->second.recovered) {
@@ -1604,19 +1605,16 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
             }
             continue;
         }
-        if (prev_reg->isReclaimBlocked()) {
+        if (candidate && candidate->state == CandidateState::ProtectedP) {
             // A guest destination can displace a protected mapping with
             // either an ordinary allocation or a borrowed register.
             const bool overwrite =
                 mapping_changed && (entry.renameKind == RenameKind::Normal ||
                                     entry.renameKind == RenameKind::Borrow);
-            if (candidate_reg && overwrite) {
-                auto &candidate = saveCandidate(entry.archReg);
+            if (overwrite) {
                 // The old mapping is from committed history. A speculative
                 // LEAVE may already have consumed the restore slot.
-                if (candidate.state == CandidateState::Protected) {
-                    candidate.state = CandidateState::Held;
-                }
+                candidate->state = CandidateState::Held;
             }
             if (TRACING_ON && debug::O3RegPressure && overwrite) {
                 DPRINTF(O3RegPressure,
@@ -1696,6 +1694,7 @@ Rename::traceRegWait(const DynInstPtr &head, RegClassType bank,
             }
         }
     }
+    const auto &candidates = committedCandidates.at(tid);
     const auto float_begin =
         candidates.begin() + UnifiedRenameMap::NumDasicsIntSaveRegs;
     const auto held =
@@ -1762,10 +1761,9 @@ Rename::reservedCandidate(ThreadID tid, InstSeqNum save_sn,
                           const PendingBorrow &borrow)
 {
     const auto reg = borrow.archReg();
-    auto &candidate = saveCandidate(reg);
+    auto &candidate = saveCandidate(reg, tid);
     panic_if(borrow.recoveryMoved ||
                  candidate.state != CandidateState::Reserved ||
-                 !borrow.phys->isReclaimBlocked() ||
                  restoreState[tid].readableSavedMapping(reg) != borrow.phys ||
                  !borrowBanks[reg.classValue()].validGeneration(save_sn),
              "Invalid protected mapping for DASICS SAVE %llu", save_sn);
@@ -1796,8 +1794,7 @@ Rename::moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
     const auto reg = borrow.archReg();
     auto &candidate = reservedCandidate(tid, save_sn, borrow);
     restoreState[tid].moveToContextSlot(reg, borrow.phys);
-    borrow.phys->setReclaimBlocked(false);
-    candidate.state = CandidateState::Protected;
+    candidate.state = CandidateState::ProtectedSlot;
     borrow.recoveryMoved = true;
     DPRINTF(O3RegPressure,
             "%s save-resident tid=%u sn=%llu owner=%llu arch=%u "
@@ -1897,7 +1894,9 @@ void
 Rename::freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
                             const PendingBorrow &borrow)
 {
-    assert(borrow.recoveryMoved && !borrow.phys->isReclaimBlocked());
+    assert(borrow.recoveryMoved &&
+           saveCandidate(borrow.archReg(), tid).state ==
+               CandidateState::ProtectedSlot);
     DPRINTF(O3RegPressure, "%s save-free tid=%u sn=%llu phys=%u gen=%llu\n",
             UnifiedRenameMap::dasicsTraceBank(borrow.archReg()), tid, save_sn,
             borrow.phys->index(), borrowGeneration(borrow));
@@ -2008,15 +2007,15 @@ Rename::dasicsBorrowSource(const DynInstPtr &inst, ThreadID tid,
         if (backups[tid].count(reg)) {
             continue;
         }
-        const auto &candidate =
-            candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
+        const auto index = UnifiedRenameMap::dasicsSaveRegIndex(reg);
+        const auto &candidate = committedCandidates.at(tid)[index];
         if (candidate.state != CandidateState::Held) {
             continue;
         }
         const auto phys = restoreState[tid].readableSavedMapping(reg);
-        if (!phys || !phys->isReclaimBlocked() ||
-            map.savedMapping(dest) == phys || map.savedMapping(reg) == phys ||
-            phys->isPinned() || phys->getNumPinnedWritesToComplete() ||
+        if (!phys || map.savedMapping(dest) == phys ||
+            map.savedMapping(reg) == phys || phys->isPinned() ||
+            phys->getNumPinnedWritesToComplete() ||
             !scoreboard->getReg(phys)) {
             continue;
         }

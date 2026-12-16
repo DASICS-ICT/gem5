@@ -183,8 +183,7 @@ capture_live_twins()
                gen < sn);
         assert(owner->renamedDestIdx(0) == p && borrow.phys == p &&
                reg == inst->srcRegIdx(0) && reg.getNumPinnedWrites() == 0 &&
-               !borrow.recoveryMoved && hasReservation(p) &&
-               p->isReclaimBlocked());
+               !borrow.recoveryMoved && hasReservation(p));
         const RegVal expected =
             (p->is(IntRegClass) ? 0x400 : 0x500) + reg.index();
         assert(core->getReg(p, 0) == expected);
@@ -215,18 +214,22 @@ capture_live_twins()
         assert(word == bits && entry.hasCapturedData() &&
                entry.holdsBackup() && entry.capturedDasicsWord() == bits);
         assert(!deps.count(sn) && !owner->waitingForDasicsSave &&
-               bank.bySave.at(sn).recoveryMoved && !p->isReclaimBlocked() &&
+               bank.bySave.at(sn).recoveryMoved &&
                rename.backups[0].at(reg).save == sn && hasReservation(p) &&
                ready.size() == size + 1 && !iq.regScoreboard[p->flatIndex()]);
         const auto &candidate = rename.saveCandidate(reg);
-        assert(candidate.state == Rename::CandidateState::Protected &&
+        assert(candidate.state == Rename::CandidateState::ProtectedSlot &&
                !rename.restoreState[0].readableSavedMapping(reg) &&
                rename.candidateGeneration(reg) == expected_gen);
     };
     capture(younger, youngerOwner, young_gen);
+    const auto &older_reg = older.instruction()->srcRegIdx(0);
     assert(deps.size() == before - 1 && deps.at(old).permit == pending &&
            olderOwner->waitingForDasicsSave && !older.hasCapturedData() &&
-           olderOwner->renamedDestIdx(0)->isReclaimBlocked());
+           rename.saveCandidate(older_reg).state ==
+               Rename::CandidateState::Reserved &&
+           rename.restoreState[0].readableSavedMapping(older_reg) ==
+               olderOwner->renamedDestIdx(0));
     capture(older, olderOwner, old_gen);
     assert(generation(younger) == young_gen);
 
@@ -283,7 +286,10 @@ split_live_reservations()
     auto count_p = [&]() {
         return std::count(cleanup.begin(), cleanup.end(), p);
     };
-    assert(count_p() == 0 && p->isReclaimBlocked() &&
+    const auto &candidate = rename.saveCandidate(source);
+    assert(count_p() == 0 &&
+           candidate.state == Rename::CandidateState::Reserved &&
+           rename.restoreState[0].readableSavedMapping(source) == p &&
            !iq.regScoreboard[p->flatIndex()]);
     const auto older_count = std::distance(deps.begin(), deps.find(selected));
 
@@ -299,10 +305,9 @@ split_live_reservations()
         assert(b.bySave.empty() || b.bySave.rbegin()->first <= selected);
     }
     const auto &orphan = bank.bySave.at(selected);
-    const auto &candidate = rename.saveCandidate(source);
     assert(orphan.archReg() == source);
     assert(orphan.borrowerSquashed && !orphan.borrowerSeqNum(selected) &&
-           !orphan.saveRetired && hasReservation(p) && p->isReclaimBlocked());
+           !orphan.saveRetired && hasReservation(p));
     assert(candidate.state == Rename::CandidateState::Reserved &&
            rename.restoreState[0].readableSavedMapping(source) == p &&
            rename.candidateGeneration(source) == generation);
@@ -312,8 +317,8 @@ split_live_reservations()
     // has been killed. Capture alone must not free its reservation.
     const bool moved = rename.captureDasicsSave(0, selected);
     iq.captureDasicsSave(0, selected);
-    assert(moved && orphan.recoveryMoved && !p->isReclaimBlocked());
-    assert(candidate.state == Rename::CandidateState::Protected &&
+    assert(moved && orphan.recoveryMoved);
+    assert(candidate.state == Rename::CandidateState::ProtectedSlot &&
            !rename.restoreState[0].readableSavedMapping(source) &&
            rename.candidateGeneration(source) == generation &&
            hasReservation(p) && count_p() == 0);
@@ -321,14 +326,18 @@ split_live_reservations()
     rename.retireDasicsSave(0, selected);
     iq.retireDasicsSave(0, selected);
     assert(!bank.bySave.count(selected) && !hasReservation(p) &&
-           !p->isReclaimBlocked() && count_p() == 1);
+           candidate.state == Rename::CandidateState::ProtectedSlot &&
+           count_p() == 1);
     assert(rename.candidateGeneration(source) == generation &&
            rename.candidateGeneration(twin_source) == twin_gen);
     assert(
         hasReservation(twin_p) && twin_bank.bySave.at(twin).phys == twin_p &&
         twin_bank.bySave.at(twin).borrowerSeqNum(twin) ==
             surviving_owner->seqNum &&
-        twin_p->isReclaimBlocked() && !iq.regScoreboard[twin_p->flatIndex()]);
+        rename.saveCandidate(twin_source).state ==
+            Rename::CandidateState::Reserved &&
+        rename.restoreState[0].readableSavedMapping(twin_source) == twin_p &&
+        !iq.regScoreboard[twin_p->flatIndex()]);
     assert(deps.at(twin).borrower == surviving_owner &&
            surviving_owner->waitingForDasicsSave &&
            deps.at(twin).permit == pending);

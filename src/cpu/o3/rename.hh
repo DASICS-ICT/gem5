@@ -599,14 +599,15 @@ class Rename
 
     RestoreState restoreState[MaxThreads];
 
-    // Only Inactive is outside the committed protection generation.
-    // Protected includes a memory-backed slot with no physical mapping.
+    // Only ProtectedP must retain the previous mapping on the first
+    // committed overwrite. Later writes displace ordinary guest mappings.
     enum class CandidateState : uint8_t
     {
         Inactive,
-        Protected,
-        Held,
-        Reserved
+        ProtectedP,    // The caller's P is still the committed mapping.
+        ProtectedSlot, // A captured or inherited slot owns the caller's value.
+        Held,          // The caller's P was displaced and can be lent.
+        Reserved       // A SAVE has reserved P but has not taken over yet.
     };
 
     // Committed eligibility survives a speculative LEAVE consuming the slot.
@@ -620,12 +621,17 @@ class Rename
             return state != CandidateState::Inactive;
         }
     };
-    std::array<SaveCandidate, UnifiedRenameMap::NumDasicsSaveRegs> candidates;
+    // Protection applies to every thread even when borrowing is disabled.
+    // Only the single-threaded loan path may assume thread zero.
+    using CandidateTable =
+        std::array<SaveCandidate, UnifiedRenameMap::NumDasicsSaveRegs>;
+    std::vector<CandidateTable> committedCandidates;
 
     SaveCandidate &
-    saveCandidate(const RegId &reg)
+    saveCandidate(const RegId &reg, ThreadID tid = 0)
     {
-        return candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
+        const auto index = UnifiedRenameMap::dasicsSaveRegIndex(reg);
+        return committedCandidates.at(tid)[index];
     }
 
     // Capture detaches P from the restore slot. Its reservation must keep
