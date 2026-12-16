@@ -565,7 +565,8 @@ Rename::squash(const InstSeqNum &squash_seq_num, ThreadID tid)
                     freeAbandonedBorrow(tid, it->first, borrow);
                 } else {
                     // Only cancellation of SAVE itself makes P lendable again.
-                    auto &candidate = reservedCandidate(it->first, borrow);
+                    auto &candidate =
+                        reservedCandidate(tid, it->first, borrow);
                     candidate.state = CandidateState::Held;
                 }
                 it = bank.bySave.erase(it);
@@ -989,27 +990,28 @@ Rename::renameInsts(ThreadID tid)
             const auto source = canBorrowDest(inst)
                                     ? dasicsBorrowSource(inst, tid, dest_idx)
                                     : std::nullopt;
-            const auto *bank =
-                source ? &borrowBanks[source->classValue()] : nullptr;
+            auto *bank =
+                source ? &borrowBanks[source->reg.classValue()] : nullptr;
             const auto &policy = regLoanPolicies[tid].current;
             const uint8_t mode =
-                source && policy ? policy->forBank(source->classValue()) : 0;
+                source && policy ? policy->forBank(source->reg.classValue())
+                                 : 0;
             if (source && mode == StaticInst::RegLoanPolicy::Off) {
                 // Keep the candidate held and use the normal PRF stall below.
-                DPRINTF(O3RegPressure,
-                        "%s loan-off tid=%u sn=%llu pc=0x%x phys=%u "
-                        "gen=%llu free=%u sq_free=%d\n",
-                        UnifiedRenameMap::dasicsTraceBank(*source), tid,
-                        inst->seqNum, inst->pcState().instAddr(),
-                        saveCandidate(*source).phys->index(),
-                        candidateGeneration(*source),
-                        renameMap[tid]->numFreeEntries(source->classValue()),
-                        calcFreeSQEntries(tid));
+                DPRINTF(
+                    O3RegPressure,
+                    "%s loan-off tid=%u sn=%llu pc=0x%x phys=%u "
+                    "gen=%llu free=%u sq_free=%d\n",
+                    UnifiedRenameMap::dasicsTraceBank(source->reg), tid,
+                    inst->seqNum, inst->pcState().instAddr(),
+                    source->phys->index(), candidateGeneration(source->reg),
+                    renameMap[tid]->numFreeEntries(source->reg.classValue()),
+                    calcFreeSQEntries(tid));
             } else if (bank && bank->full()) {
                 DPRINTF(O3RegPressure,
                         "%s loan-cap tid=%u sn=%llu pc=%#x pending=%u "
                         "limit=%u\n",
-                        UnifiedRenameMap::dasicsTraceBank(*source), tid,
+                        UnifiedRenameMap::dasicsTraceBank(source->reg), tid,
                         inst->seqNum, inst->pcState().instAddr(),
                         static_cast<unsigned>(bank->bySave.size()),
                         bank->limit);
@@ -1023,27 +1025,25 @@ Rename::renameInsts(ThreadID tid)
                 }
                 const uint8_t delay =
                     mode == StaticInst::RegLoanPolicy::Auto
-                        ? autoRegLoanDelay(inst, tid, *source)
+                        ? autoRegLoanDelay(inst, tid, source->reg)
                         : mode;
                 if (delay && waitForRegLoan(inst, tid, *source, delay)) {
                     stats.recordRegStall();
                     break;
                 }
-                auto &candidate = saveCandidate(*source);
-                const auto save =
-                    cpu->makeDasicsSave(inst, *source, candidate.phys);
+                const auto &reg = source->reg;
+                const auto save = cpu->makeDasicsSave(inst, reg, source->phys);
                 inst->setDasicsBorrowSave(save->seqNum);
                 save->markSrcRegReady(0);
-                borrowBanks[source->classValue()].reserve(save->seqNum,
-                                                          *source, candidate);
+                bank->reserve(save->seqNum, *source, saveCandidate(reg));
                 DPRINTF(O3RegPressure,
                         "%s save-inject tid=%u sn=%llu owner=%llu pc=0x%x "
                         "phys=%u gen=%llu need=%u free=%u\n",
-                        UnifiedRenameMap::dasicsTraceBank(*source), tid,
+                        UnifiedRenameMap::dasicsTraceBank(reg), tid,
                         save->seqNum, inst->seqNum, inst->pcState().instAddr(),
-                        candidate.phys->index(), candidateGeneration(*source),
-                        inst->numDestRegs(source->classValue()),
-                        renameMap[tid]->numFreeEntries(source->classValue()));
+                        source->phys->index(), candidateGeneration(reg),
+                        inst->numDestRegs(reg.classValue()),
+                        renameMap[tid]->numFreeEntries(reg.classValue()));
                 sendToIEW(save, tid);
                 ++renamed_insts;
                 // Only SAVE consumed an output credit. The same owner remains
@@ -1527,7 +1527,7 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
                 assert(!bank.generation ||
                        bank.generation == entry.instSeqNum);
                 bank.generation = entry.instSeqNum;
-                candidate = {prev_reg, CandidateState::Protected};
+                candidate.state = CandidateState::Protected;
             }
             if (!prev_reg) {
                 continue;
@@ -1547,8 +1547,14 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
             auto &candidate = saveCandidate(entry.archReg);
             const auto cls = entry.archReg.classValue();
             auto &bank = borrowBanks[cls];
-            assert(bank.generation && candidate.isProtected() &&
-                   candidate.phys == entry.newPhysReg);
+            // The speculative slot may already belong to the next call.
+            assert(bank.validGeneration(entry.instSeqNum) &&
+                   candidate.isProtected());
+            assert(!entry.newPhysReg ||
+                   (entry.newPhysReg->is(cls) &&
+                    entry.newPhysReg->isReclaimBlocked()));
+            assert(candidate.state != CandidateState::Held ||
+                   entry.newPhysReg);
             assert(candidate.state != CandidateState::Reserved);
             candidate = {};
 
@@ -1606,8 +1612,9 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
                                     entry.renameKind == RenameKind::Borrow);
             if (candidate_reg && overwrite) {
                 auto &candidate = saveCandidate(entry.archReg);
-                if (candidate.phys == prev_reg) {
-                    assert(candidate.state == CandidateState::Protected);
+                // The old mapping is from committed history. A speculative
+                // LEAVE may already have consumed the restore slot.
+                if (candidate.state == CandidateState::Protected) {
                     candidate.state = CandidateState::Held;
                 }
             }
@@ -1689,12 +1696,15 @@ Rename::traceRegWait(const DynInstPtr &head, RegClassType bank,
             }
         }
     }
-    const auto held = std::count_if(
-        candidates.begin(), candidates.end(), [bank](const auto &c) {
-            return (c.state == CandidateState::Held ||
-                    c.state == CandidateState::Reserved) &&
-                   c.phys->is(bank);
-        });
+    const auto float_begin =
+        candidates.begin() + UnifiedRenameMap::NumDasicsIntSaveRegs;
+    const auto held =
+        std::count_if(bank == IntRegClass ? candidates.begin() : float_begin,
+                      bank == IntRegClass ? float_begin : candidates.end(),
+                      [](const auto &c) {
+                          return c.state == CandidateState::Held ||
+                                 c.state == CandidateState::Reserved;
+                      });
     const auto &cleanup = freeingInProgress[tid];
     const auto squashReturns =
         std::count_if(cleanup.begin(), cleanup.end(),
@@ -1733,27 +1743,30 @@ Rename::PendingBorrow::borrowerSeqNum(InstSeqNum save_sn) const
 }
 
 void
-Rename::BorrowBank::reserve(InstSeqNum save_sn, const RegId &source,
+Rename::BorrowBank::reserve(InstSeqNum save_sn, const BorrowSource &source,
                             SaveCandidate &candidate)
 {
     assert(!full());
-    panic_if(candidate.state != CandidateState::Held ||
+    panic_if(!source.phys || !source.phys->is(source.reg.classValue()) ||
+                 candidate.state != CandidateState::Held ||
                  !validGeneration(save_sn),
              "Unavailable candidate for DASICS SAVE %llu", save_sn);
     const auto inserted =
-        bySave.try_emplace(save_sn, source, candidate.phys).second;
+        bySave.try_emplace(save_sn, source.reg, source.phys).second;
     panic_if(!inserted, "Duplicate DASICS SAVE %llu", save_sn);
     candidate.state = CandidateState::Reserved;
 }
 
 Rename::SaveCandidate &
-Rename::reservedCandidate(InstSeqNum save_sn, const PendingBorrow &borrow)
+Rename::reservedCandidate(ThreadID tid, InstSeqNum save_sn,
+                          const PendingBorrow &borrow)
 {
     const auto reg = borrow.archReg();
     auto &candidate = saveCandidate(reg);
     panic_if(borrow.recoveryMoved ||
                  candidate.state != CandidateState::Reserved ||
-                 candidate.phys != borrow.phys ||
+                 !borrow.phys->isReclaimBlocked() ||
+                 restoreState[tid].readableSavedMapping(reg) != borrow.phys ||
                  !borrowBanks[reg.classValue()].validGeneration(save_sn),
              "Invalid protected mapping for DASICS SAVE %llu", save_sn);
     return candidate;
@@ -1781,10 +1794,9 @@ Rename::moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
                          PendingBorrow &borrow)
 {
     const auto reg = borrow.archReg();
-    auto &candidate = reservedCandidate(save_sn, borrow);
+    auto &candidate = reservedCandidate(tid, save_sn, borrow);
     restoreState[tid].moveToContextSlot(reg, borrow.phys);
     borrow.phys->setReclaimBlocked(false);
-    candidate.phys = nullptr;
     candidate.state = CandidateState::Protected;
     borrow.recoveryMoved = true;
     DPRINTF(O3RegPressure,
@@ -1961,7 +1973,7 @@ Rename::canBorrowDest(const DynInstPtr &inst) const
            !op.isSquashAfter() && !op.isReadBarrier() && !op.isWriteBarrier();
 }
 
-std::optional<RegId>
+std::optional<Rename::BorrowSource>
 Rename::dasicsBorrowSource(const DynInstPtr &inst, ThreadID tid,
                            unsigned idx) const
 {
@@ -1998,11 +2010,12 @@ Rename::dasicsBorrowSource(const DynInstPtr &inst, ThreadID tid,
         }
         const auto &candidate =
             candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
-        const auto phys = candidate.phys;
-        if (candidate.state != CandidateState::Held ||
-            !phys->isReclaimBlocked() || map.savedMapping(dest) == phys ||
-            map.savedMapping(reg) == phys ||
-            restoreState[tid].readableSavedMapping(reg) != phys ||
+        if (candidate.state != CandidateState::Held) {
+            continue;
+        }
+        const auto phys = restoreState[tid].readableSavedMapping(reg);
+        if (!phys || !phys->isReclaimBlocked() ||
+            map.savedMapping(dest) == phys || map.savedMapping(reg) == phys ||
             phys->isPinned() || phys->getNumPinnedWritesToComplete() ||
             !scoreboard->getReg(phys)) {
             continue;
@@ -2012,7 +2025,7 @@ Rename::dasicsBorrowSource(const DynInstPtr &inst, ThreadID tid,
                              return entry.renameKind == RenameKind::Proreg &&
                                     entry.archReg == reg;
                          })) {
-            return reg;
+            return BorrowSource{reg, phys};
         }
     }
     return std::nullopt;
@@ -2045,7 +2058,7 @@ Rename::autoRegLoanDelay(const DynInstPtr &inst, ThreadID tid,
 
 bool
 Rename::waitForRegLoan(const DynInstPtr &inst, ThreadID tid,
-                       const RegId &source, uint8_t delay)
+                       const BorrowSource &source, uint8_t delay)
 {
     auto &loans = regLoanPolicies[tid];
     const Cycles now = cpu->curCycle();
@@ -2054,9 +2067,9 @@ Rename::waitForRegLoan(const DynInstPtr &inst, ThreadID tid,
         loans.deadline = now + Cycles(delay);
         DPRINTF(O3RegPressure,
                 "%s loan-wait-start tid=%u sn=%llu pc=0x%x delay=%u phys=%u\n",
-                UnifiedRenameMap::dasicsTraceBank(source), tid, inst->seqNum,
-                inst->pcState().instAddr(), delay,
-                saveCandidate(source).phys->index());
+                UnifiedRenameMap::dasicsTraceBank(source.reg), tid,
+                inst->seqNum, inst->pcState().instAddr(), delay,
+                source.phys->index());
     }
     assert(loans.waitingOwner == inst->seqNum);
     if (now < loans.deadline) {

@@ -179,7 +179,8 @@ capture_live_twins()
         const auto &candidate = rename.saveCandidate(reg);
         const auto gen = rename.candidateGeneration(reg);
         assert(candidate.state == Rename::CandidateState::Reserved &&
-               candidate.phys == p && gen && gen < sn);
+               rename.restoreState[0].readableSavedMapping(reg) == p && gen &&
+               gen < sn);
         assert(owner->renamedDestIdx(0) == p && borrow.phys == p &&
                reg == inst->srcRegIdx(0) && reg.getNumPinnedWrites() == 0 &&
                !borrow.recoveryMoved && hasReservation(p) &&
@@ -219,7 +220,7 @@ capture_live_twins()
                ready.size() == size + 1 && !iq.regScoreboard[p->flatIndex()]);
         const auto &candidate = rename.saveCandidate(reg);
         assert(candidate.state == Rename::CandidateState::Protected &&
-               !candidate.phys &&
+               !rename.restoreState[0].readableSavedMapping(reg) &&
                rename.candidateGeneration(reg) == expected_gen);
     };
     capture(younger, youngerOwner, young_gen);
@@ -303,7 +304,7 @@ split_live_reservations()
     assert(orphan.borrowerSquashed && !orphan.borrowerSeqNum(selected) &&
            !orphan.saveRetired && hasReservation(p) && p->isReclaimBlocked());
     assert(candidate.state == Rename::CandidateState::Reserved &&
-           candidate.phys == p &&
+           rename.restoreState[0].readableSavedMapping(source) == p &&
            rename.candidateGeneration(source) == generation);
     assert(iq.regScoreboard[p->flatIndex()] && count_p() == 0);
 
@@ -313,7 +314,7 @@ split_live_reservations()
     iq.captureDasicsSave(0, selected);
     assert(moved && orphan.recoveryMoved && !p->isReclaimBlocked());
     assert(candidate.state == Rename::CandidateState::Protected &&
-           !candidate.phys &&
+           !rename.restoreState[0].readableSavedMapping(source) &&
            rename.candidateGeneration(source) == generation &&
            hasReservation(p) && count_p() == 0);
     assert(!deps.count(selected) && deps.at(twin).permit == pending);

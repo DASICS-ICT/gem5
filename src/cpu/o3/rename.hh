@@ -251,12 +251,19 @@ class Rename
     uint64_t dasicsLoadSourceMask(const DynInstPtr &inst, ThreadID tid) const;
     /** Exclude owners requiring a different dispatch or replay protocol. */
     bool canBorrowDest(const DynInstPtr &inst) const;
-    /** Select a committed hold from the requested destination's bank. */
-    std::optional<RegId> dasicsBorrowSource(const DynInstPtr &inst,
-                                            ThreadID tid, unsigned idx) const;
+    // Valid only for this Rename attempt. A stalled owner selects again.
+    struct BorrowSource
+    {
+        RegId reg;
+        PhysRegIdPtr phys;
+    };
+    /** Select a committed hold and its currently readable restore mapping. */
+    std::optional<BorrowSource> dasicsBorrowSource(const DynInstPtr &inst,
+                                                   ThreadID tid,
+                                                   unsigned idx) const;
     /** Time a loan from the first eligible cycle without reserving it. */
     bool waitForRegLoan(const DynInstPtr &inst, ThreadID tid,
-                        const RegId &source, uint8_t delay);
+                        const BorrowSource &source, uint8_t delay);
     /** Arm next-cycle feedback on the first AUTO decision for this owner. */
     uint8_t autoRegLoanDelay(const DynInstPtr &inst, ThreadID tid,
                              const RegId &source);
@@ -602,9 +609,9 @@ class Rename
         Reserved
     };
 
+    // Committed eligibility survives a speculative LEAVE consuming the slot.
     struct SaveCandidate
     {
-        PhysRegIdPtr phys = nullptr;
         CandidateState state = CandidateState::Inactive;
 
         bool
@@ -621,8 +628,8 @@ class Rename
         return candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
     }
 
-    // The source remains protected until LEAVE retires. Capture detaches
-    // P from the candidate, so the reservation still needs its own P.
+    // Capture detaches P from the restore slot. Its reservation must keep
+    // the physical identity until retirement or squash cleanup.
     struct PendingBorrow
     {
         PhysRegIdPtr phys;
@@ -669,7 +676,7 @@ class Rename
         return candidateGeneration(borrow.archReg());
     }
 
-    SaveCandidate &reservedCandidate(InstSeqNum save_sn,
+    SaveCandidate &reservedCandidate(ThreadID tid, InstSeqNum save_sn,
                                      const PendingBorrow &borrow);
     void moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
                           PendingBorrow &borrow);
@@ -702,7 +709,7 @@ class Rename
     using BorrowMap = std::map<InstSeqNum, PendingBorrow>;
     struct BorrowBank
     {
-        // After capture the candidate no longer owns P, but this entry
+        // After capture the restore slot no longer owns P, but this entry
         // remains until the borrower retires or is cleaned up.
         BorrowMap bySave;
         // One nonempty PROREG per bank is allowed between LEAVEs.
@@ -719,7 +726,7 @@ class Rename
         {
             return limit && bySave.size() >= limit;
         }
-        void reserve(InstSeqNum save_sn, const RegId &source,
+        void reserve(InstSeqNum save_sn, const BorrowSource &source,
                      SaveCandidate &candidate);
     };
     // The probe supports one hardware thread. GPR and FPR reservations have
