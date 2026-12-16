@@ -842,6 +842,18 @@ ISA::setMiscRegNoEffect(RegIndex idx, RegVal val)
     panic_if(idx > NUM_PHYS_MISCREGS, "Illegal CSR index %#x\n", idx);
     DPRINTF(RiscvMisc, "Setting MiscReg %s (%d) to %#x.\n",
             MiscRegNames[idx], idx, val);
+#if USE_DASICS && !defined(NDEBUG)
+    // Check the effective value after any WARL adjustment. This also covers
+    // direct writes from the thread context without retaining a CSR snapshot.
+    if (tc && (idx == MISCREG_DASICS_CONTEXT_BASE || idx == MISCREG_SATP) &&
+        val != miscRegFile[idx]) {
+        const auto *cpu = tc->getCpuPtr();
+        gem5_assert(!cpu || !cpu->fixedContextInUse(tc->threadId()),
+                    "DASICS fixed-context assertion tid=%u csr=%s "
+                    "old=%#x new=%#x",
+                    tc->threadId(), MiscRegNames[idx], miscRegFile[idx], val);
+    }
+#endif
     miscRegFile[idx] = val;
 }
 

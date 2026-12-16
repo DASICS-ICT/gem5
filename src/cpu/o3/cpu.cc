@@ -1234,11 +1234,32 @@ CPU::checkDasicsExport(ThreadID tid) const
     }
 }
 
-RegVal
-CPU::dasicsAddressSpace(ThreadID tid) const
+#ifndef NDEBUG
+bool
+CPU::fixedContextInUse(ThreadID tid) const
 {
-    return readMiscRegNoEffect(RiscvISA::MISCREG_SATP, tid);
+    if (rename.fixedContextInUse(tid)) {
+        return true;
+    }
+
+    // A SAVE response removes the backup record, but a committed register
+    // may still name its frame slot. Unassigned SMT contexts can also have
+    // null mappings; borrowing is supported only on a single-threaded CPU.
+    if (numThreads != 1) {
+        return false;
+    }
+    const auto &map = commitRenameMap[tid];
+    for (const auto cls : {IntRegClass, FloatRegClass}) {
+        const auto &regs = *isa[tid]->regClasses().at(cls);
+        for (RegIndex n = cls == IntRegClass ? 1 : 0; n < 32; ++n) {
+            if (map.isContextSlot(regs[n])) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
+#endif
 
 bool
 CPU::hasOlderRobInst(ThreadID tid, InstSeqNum seq_num)

@@ -203,6 +203,9 @@ class Rename
 
 #if USE_DASICS
     bool hasDasicsState(ThreadID tid) const;
+#ifndef NDEBUG
+    bool fixedContextInUse(ThreadID tid) const;
+#endif
     bool captureDasicsSave(ThreadID tid, InstSeqNum save_sn);
     void completeDasicsSave(ThreadID tid, const RegId &reg,
                             InstSeqNum save_sn);
@@ -692,8 +695,6 @@ class Rename
     struct SaveBackup
     {
         InstSeqNum save;
-        Addr slot;
-        RegVal addressSpace;
         // After the last committed use, a pending write still owns its slot.
         bool valueNeeded = true;
         // A canceled or invalid write leaves its captured word on chip until

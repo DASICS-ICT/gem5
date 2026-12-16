@@ -1829,6 +1829,37 @@ Rename::moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
             candidateGeneration(reg), cpu->dasicsContextSlotAddr(tid, reg));
 }
 
+#ifndef NDEBUG
+bool
+Rename::fixedContextInUse(ThreadID tid) const
+{
+    if (!dasicsSaveProbe) {
+        return false;
+    }
+    if (!backups[tid].empty() || oldestBorrow(false)) {
+        return true;
+    }
+
+    // A speculative LEAVE can consume the restore slots early. Start from
+    // committed protection and include only retirement feedback that has
+    // not reached Rename yet, including earlier commits in the same cycle.
+    const auto &table = committedCandidates.at(tid);
+    bool active = std::any_of(table.begin(), table.end(),
+                              [](const auto &c) { return c.isProtected(); });
+    const auto done = commit_ptr->lastRetiredSeqNum(tid);
+    const auto &history = historyBuffer[tid];
+    for (auto it = history.rbegin();
+         it != history.rend() && it->instSeqNum <= done; ++it) {
+        if (it->renameKind == RenameKind::Proreg) {
+            active = true;
+        } else if (it->renameKind == RenameKind::Leave) {
+            active = false;
+        }
+    }
+    return active;
+}
+#endif
+
 bool
 Rename::hasDasicsState(ThreadID tid) const
 {
@@ -1847,10 +1878,8 @@ Rename::captureDasicsSave(ThreadID tid, InstSeqNum save_sn)
         }
         auto &borrow = it->second;
         const auto reg = borrow.archReg();
-        const auto slot = cpu->dasicsContextSlotAddr(tid, reg);
-        const auto as = cpu->dasicsAddressSpace(tid);
         const bool inserted =
-            backups[tid].emplace(reg, SaveBackup{save_sn, slot, as}).second;
+            backups[tid].emplace(reg, SaveBackup{save_sn}).second;
         panic_if(!inserted, "DASICS SAVE %llu reuses a live slot", save_sn);
         moveBorrowToSlot(tid, save_sn, borrow);
         return true;
@@ -1896,9 +1925,9 @@ Rename::validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
         return load_pa.has_value();
     }
     const auto &backup = it->second;
+    // The frame and address space stay fixed by contract. The LSQ still
+    // checks the request VA, and a recovered word requires its original PA.
     return backup.save == save_sn &&
-           backup.slot == cpu->dasicsContextSlotAddr(tid, reg) &&
-           backup.addressSpace == cpu->dasicsAddressSpace(tid) &&
            (!load_pa || !backup.recovered ||
             backup.recovered->physicalAddress == load_pa);
 }

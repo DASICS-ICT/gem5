@@ -48,6 +48,7 @@
 #include "arch/generic/interrupts.hh"
 #include "arch/generic/mmu.hh"
 #include "base/statistics.hh"
+#include "config/use_dasics.hh"
 #include "debug/Mwait.hh"
 #include "dev/intpin.hh"
 #include "mem/htm.hh"
@@ -329,6 +330,15 @@ class BaseCPU : public ClockedObject
 
     /// Given a thread num get tho thread context for it
     virtual ThreadContext *getContext(int tn) { return threadContexts[tn]; }
+
+#if USE_DASICS && !defined(NDEBUG)
+    /// Diagnostic hook for CPUs that retain DASICS state across CSR writes.
+    virtual bool
+    fixedContextInUse(ThreadID) const
+    {
+        return false;
+    }
+#endif
 
     /// Get the number of thread contexts available
     unsigned

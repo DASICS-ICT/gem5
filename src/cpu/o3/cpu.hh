@@ -389,7 +389,9 @@ class CPU : public BaseCPU
                                                   const RegId &reg,
                                                   InstSeqNum save_sn) const;
     void checkDasicsExport(ThreadID tid) const;
-    RegVal dasicsAddressSpace(ThreadID tid) const;
+#ifndef NDEBUG
+    bool fixedContextInUse(ThreadID tid) const override;
+#endif
     /** Virtual address of a scalar register in this thread's fixed frame. */
     Addr dasicsContextSlotAddr(ThreadID tid, const RegId &arch_reg) const;
     /** Insert a SAVE immediately before its borrower in global age order. */
