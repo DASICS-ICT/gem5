@@ -615,10 +615,14 @@ class Rename
         RegId archReg;
         PhysRegIdPtr phys;
         InstSeqNum generation;
-        InstSeqNum borrowerSeqNum; // Cleared if only SAVE survives.
+        // A surviving SAVE keeps its reservation even if its owner is gone.
+        bool borrowerSquashed = false;
         bool saveRetired = false;
         // After capture, even a squash cannot return recovery to P.
         bool recoveryMoved = false;
+
+        /** Return the live owner of this SAVE, or zero after its squash. */
+        InstSeqNum borrowerSeqNum(InstSeqNum save_sn) const;
     };
     void moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
                           PendingBorrow &borrow);

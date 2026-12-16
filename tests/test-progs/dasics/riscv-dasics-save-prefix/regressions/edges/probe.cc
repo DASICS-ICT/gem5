@@ -237,6 +237,7 @@ split_live_reservations()
     assert(owner == selected + 1);
     assert(CPU::dasicsPrefixOwner(selected) == owner);
     auto &bank = rename.borrowBanks[bank_id];
+    assert(bank.bySave.at(selected).borrowerSeqNum(selected) == owner);
     const auto p = bank.bySave.at(selected).phys;
     const auto twin_p = deps.at(twin).borrower->renamedDestIdx(0);
     auto &twin_bank = rename.borrowBanks[twin_p->classValue()];
@@ -261,8 +262,9 @@ split_live_reservations()
         assert(b.bySave.empty() || b.bySave.rbegin()->first <= selected);
     }
     const auto &orphan = bank.bySave.at(selected);
-    assert(!orphan.borrowerSeqNum && !orphan.saveRetired &&
-           bank.reserved.at(p->index()) && p->isReclaimBlocked());
+    assert(orphan.borrowerSquashed && !orphan.borrowerSeqNum(selected) &&
+           !orphan.saveRetired && bank.reserved.at(p->index()) &&
+           p->isReclaimBlocked());
     assert(iq.regScoreboard[p->flatIndex()] && count_p() == 0);
 
     // The surviving SAVE still transfers recovery even though its owner
@@ -278,6 +280,8 @@ split_live_reservations()
            !p->isReclaimBlocked() && count_p() == 1);
     assert(twin_bank.reserved.at(twin_p->index()) &&
            twin_bank.bySave.at(twin).phys == twin_p &&
+           twin_bank.bySave.at(twin).borrowerSeqNum(twin) ==
+               surviving_owner->seqNum &&
            twin_p->isReclaimBlocked() &&
            !iq.regScoreboard[twin_p->flatIndex()]);
     assert(deps.at(twin).borrower == surviving_owner &&
