@@ -209,8 +209,6 @@ class Rename
     bool captureDasicsSave(ThreadID tid, InstSeqNum save_sn);
     void completeDasicsSave(ThreadID tid, const RegId &reg,
                             InstSeqNum save_sn);
-    void recoverDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
-                           RegVal value, std::optional<Addr> original_pa);
     bool validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
                             std::optional<Addr> load_pa = std::nullopt) const;
     bool
@@ -218,9 +216,6 @@ class Rename
     {
         return !backups[tid].empty();
     }
-    std::optional<RegVal> readRecoveredDasicsSave(ThreadID tid,
-                                                  const RegId &reg,
-                                                  InstSeqNum save_sn) const;
 #endif
 
     /** Ticks rename, which processes all input signals and attempts to rename
@@ -690,16 +685,14 @@ class Rename
     void freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
                              const PendingBorrow &borrow);
 
-    // Map membership represents an occupied backup slot. Only a pending
-    // write can outlive a committed use of the caller's old value.
+    // Entries represent pending SQ writes. Consumption changes the need
+    // for forwarding but cannot release the frame slot early.
     struct SaveBackup
     {
         enum class State : uint8_t
         {
             PendingConsumed = 0,
-            PendingNeeded = 1,
-            RecoveredNoPA = 2,
-            RecoveredWithPA = 3
+            PendingNeeded = 1
         };
 
         const InstSeqNum save;
@@ -715,20 +708,7 @@ class Rename
         bool
         needsValue() const
         {
-            return status != State::PendingConsumed;
-        }
-
-        bool
-        isRecovered() const
-        {
-            return status == State::RecoveredNoPA ||
-                   status == State::RecoveredWithPA;
-        }
-
-        bool
-        hasOriginalPA() const
-        {
-            return status == State::RecoveredWithPA;
+            return status == State::PendingNeeded;
         }
 
         void
@@ -738,38 +718,8 @@ class Rename
             status = State::PendingConsumed;
         }
 
-        void
-        recover(RegVal bits, std::optional<Addr> original_pa)
-        {
-            assert(status == State::PendingNeeded);
-            value = bits;
-            if (original_pa) {
-                pa = *original_pa;
-                status = State::RecoveredWithPA;
-            } else {
-                status = State::RecoveredNoPA;
-            }
-        }
-
-        RegVal
-        recoveredValue() const
-        {
-            assert(isRecovered());
-            return value;
-        }
-
-        Addr
-        originalPA() const
-        {
-            assert(hasOriginalPA());
-            return pa;
-        }
-
       private:
         State status = State::PendingNeeded;
-        // Validity is encoded by status. Zero is valid for either payload.
-        RegVal value = 0;
-        Addr pa = 0;
     };
     // RegId includes the bank. The SAVE tag survives LEAVE and inheritance
     // of a not-yet-read slot by a later protection generation.

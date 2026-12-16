@@ -45,6 +45,7 @@
 
 #if USE_DASICS
 #include "arch/riscv/Dasics.hh"
+#include "arch/riscv/faults.hh"
 #include "arch/riscv/insts/mem.hh"
 #include "arch/riscv/isa.hh"
 
@@ -62,6 +63,7 @@
 #include "debug/O3CPU.hh"
 #include "debug/O3FetchTiming.hh"
 #include "debug/O3Idle.hh"
+#include "debug/O3RegPressure.hh"
 #include "debug/Quiesce.hh"
 #include "enums/MemoryMode.hh"
 #include "sim/cur_tick.hh"
@@ -1188,10 +1190,37 @@ CPU::completeDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn)
 }
 
 void
-CPU::recoverDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
-                       RegVal bits, std::optional<Addr> original_pa)
+CPU::failDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn)
 {
-    rename.recoverDasicsSave(tid, reg, save_sn, bits, original_pa);
+    // Reject future restores before removing the outstanding tag. Even
+    // errors following consumption of a forwarded word are terminal.
+    commit.postSaveFailure(tid, reg);
+    DPRINTF(O3RegPressure, "SAVE-FAIL tid=%u sn=%llu va=%#x\n", tid, save_sn,
+            dasicsContextSlotAddr(tid, reg));
+    rename.completeDasicsSave(tid, reg, save_sn);
+    wakeCPU("dasics_save_failure");
+}
+
+bool
+CPU::dasicsSaveFailed(ThreadID tid) const
+{
+    return commit.saveFailed(tid);
+}
+
+Fault
+CPU::dasicsSaveFailureFault(ThreadID tid, uint8_t id) const
+{
+    // The SAVE may have left the ROB. The fixed-frame contract lets us
+    // reconstruct its virtual address from the original register alone.
+    assert(id > 0 && id < 64);
+    const auto cls = id < 32 ? IntRegClass : FloatRegClass;
+    const auto &regs = *isa[tid]->regClasses().at(cls);
+    const auto addr = dasicsContextSlotAddr(tid, regs[id % 32]);
+    const auto mode = static_cast<RiscvISA::PrivilegeMode>(
+        readMiscRegNoEffect(RiscvISA::MISCREG_PRV, tid));
+    DPRINTF(O3RegPressure, "SAVE-TRAP tid=%u va=%#x\n", tid, addr);
+    return std::make_shared<RiscvISA::DasicsFault>(
+        mode, RiscvISA::DasicsFaultReason::SaveFailure, addr);
 }
 
 bool
@@ -1204,20 +1233,14 @@ bool
 CPU::validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
                         std::optional<Addr> load_pa) const
 {
-    return rename.validDasicsRestore(tid, reg, save_sn, load_pa);
-}
-
-std::optional<RegVal>
-CPU::readRecoveredDasicsSave(ThreadID tid, const RegId &reg,
-                             InstSeqNum save_sn) const
-{
-    return rename.readRecoveredDasicsSave(tid, reg, save_sn);
+    return !(load_pa && dasicsSaveFailed(tid)) &&
+           rename.validDasicsRestore(tid, reg, save_sn, load_pa);
 }
 
 void
 CPU::checkDasicsExport(ThreadID tid) const
 {
-    panic_if(rename.hasDasicsState(tid),
+    panic_if(dasicsSaveFailed(tid) || rename.hasDasicsState(tid),
              "Cannot export live DASICS register protection for thread %u",
              tid);
     // A completed spill may still be lazy in the committed RAT.

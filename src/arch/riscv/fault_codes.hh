@@ -164,6 +164,7 @@ enum class DasicsFaultReason : uint8_t
     Load = 2,
     Store = 3,
     Jump = 4,
+    SaveFailure = 5, // Terminal failure of an owned SAVE.
 };
 #endif // USE_DASICS
 

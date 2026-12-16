@@ -44,6 +44,7 @@
 #include <queue>
 
 #include "base/statistics.hh"
+#include "config/use_dasics.hh"
 #include "cpu/exetrace.hh"
 #include "cpu/inst_seq.hh"
 #include "cpu/o3/comm.hh"
@@ -128,10 +129,28 @@ class Commit
     /** To probe when an instruction is squashed */
     ProbePointArg<DynInstPtr> *ppSquash;
 
+#if USE_DASICS
+    // Zero means no failure. Values 1..63 encode the first failed
+    // register in PROREG mask order. Keep blocking lazy LOADs after
+    // delivery until the trusted handler terminates this thread.
+    static constexpr uint8_t SaveTrapDelivered = 64;
+    uint8_t saveFailure[MaxThreads] = {};
+    void deliverSaveFailure(ThreadID tid);
+#endif
+
     /** Mark the thread as processing a trap. */
     void processTrapEvent(ThreadID tid);
 
   public:
+#if USE_DASICS
+    void postSaveFailure(ThreadID tid, const RegId &reg);
+    bool
+    saveFailed(ThreadID tid) const
+    {
+        return saveFailure[tid] != 0;
+    }
+#endif
+
     /** Construct a Commit with the given parameters. */
     Commit(CPU *_cpu, const BaseO3CPUParams &params);
 

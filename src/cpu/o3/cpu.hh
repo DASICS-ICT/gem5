@@ -380,14 +380,12 @@ class CPU : public BaseCPU
     bool captureDasicsSave(ThreadID tid, InstSeqNum save_sn);
     void completeDasicsSave(ThreadID tid, const RegId &reg,
                             InstSeqNum save_sn);
-    void recoverDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
-                           RegVal value, std::optional<Addr> original_pa);
+    void failDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn);
+    bool dasicsSaveFailed(ThreadID tid) const;
+    Fault dasicsSaveFailureFault(ThreadID tid, uint8_t id) const;
     bool validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
                             std::optional<Addr> load_pa = std::nullopt) const;
     bool hasPendingDasicsSaves(ThreadID tid) const;
-    std::optional<RegVal> readRecoveredDasicsSave(ThreadID tid,
-                                                  const RegId &reg,
-                                                  InstSeqNum save_sn) const;
     void checkDasicsExport(ThreadID tid) const;
 #ifndef NDEBUG
     bool fixedContextInUse(ThreadID tid) const override;

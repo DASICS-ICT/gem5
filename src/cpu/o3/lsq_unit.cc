@@ -217,7 +217,7 @@ LSQUnit::completeDataAccess(PacketPtr pkt)
     if (inst->isDasicsSave() && ownsCapturedDasicsSave(request) &&
         inst->sqIt->holdsBackup()) {
         if (pkt->isError() || pkt->htmTransactionFailedInCache()) {
-            inst->sqIt->recoverDasicsSave();
+            inst->sqIt->failDasicsSave();
         } else {
             cpu->completeDasicsSave(lsqID, inst->srcRegIdx(0), inst->seqNum);
         }
@@ -1008,7 +1008,10 @@ LSQUnit::confirmDasicsTranslation(const LSQRequest *request)
     if (ownsCapturedDasicsSave(request)) {
         auto &entry = *request->instruction()->sqIt;
         if (entry.holdsBackup() && validDasicsSaveWrite(entry)) {
-            entry.recordDasicsPA(request->req()->getPaddr());
+            panic_if(entry.instruction()->physEffAddr !=
+                         request->req()->getPaddr(),
+                     "Mismatched DASICS SAVE translation for %llu",
+                     entry.instruction()->seqNum);
             // A retained store can wait behind an older ROB instruction.
             // Its translation already resolves physical alias checks.
             wakeBackupWaiters(request->instruction()->seqNum);
@@ -1023,9 +1026,9 @@ LSQUnit::cancelInvalidDasicsWrite()
         return false;
     }
     // A flush or frame change may intervene even after a rejected cache send.
-    storeWBIt->recoverDasicsSave();
+    storeWBIt->failDasicsSave();
     isStoreBlocked = false;
-    completeStore(storeWBIt++, "dasics_save_recovery");
+    completeStore(storeWBIt++, "dasics_save_failure");
     return true;
 }
 
@@ -1062,7 +1065,7 @@ LSQUnit::prepareRetainedDasicsSaves()
             if (it == storeWBIt) {
                 isStoreBlocked = false;
             }
-            it->recoverDasicsSave();
+            it->failDasicsSave();
             wakeBackupWaiters(inst->seqNum);
             it->clear();
             cpu->activityThisCycle();
@@ -1403,7 +1406,7 @@ LSQUnit::squash(const InstSeqNum &squashed_num,
                     UnifiedRenameMap::dasicsTraceBank(inst->srcRegIdx(0)),
                     inst->threadNumber, inst->seqNum, inst->sqIdx,
                     store_it->hasCapturedData());
-            store_it->recoverDasicsSave();
+            store_it->failDasicsSave();
         }
 #endif
 
@@ -1800,6 +1803,14 @@ LSQUnit::readPendingDasicsSave(LSQRequest *request)
 {
     const auto &load = request->instruction();
     const InstSeqNum tag = load->dasicsRestoreSave();
+    // Reject even untagged lazy LOADs renamed after removing a failed
+    // tag. The terminal context cannot fall back to stale frame bytes.
+    if (GEM5_UNLIKELY(load->isDasicsLoad() && cpu->dasicsSaveFailed(lsqID))) {
+        DPRINTF(O3RegPressure, "SAVE-REJECT tid=%u load=%llu\n", lsqID,
+                load->seqNum);
+        return std::make_shared<RiscvISA::AddressFault>(
+            request->getVaddr(), RiscvISA::ExceptionCode::LOAD_ACCESS);
+    }
     if (!tag && !cpu->hasPendingDasicsSaves(lsqID)) {
         return std::nullopt;
     }
@@ -1854,8 +1865,7 @@ LSQUnit::readPendingDasicsSave(LSQRequest *request)
                 return access_fault();
             }
             if (!it->holdsBackup()) {
-                // Its failed request transferred ownership to Rename.
-                continue;
+                return access_fault();
             }
             // The capture may precede the original write translation. Do
             // not read memory, or accept an unrelated physical translation.
@@ -1899,34 +1909,23 @@ LSQUnit::readPendingDasicsSave(LSQRequest *request)
                 lsqID, load->seqNum, blocker);
         return NoFault;
     }
-    if (!tag) {
+    if (!source) {
         return std::nullopt;
     }
-
-    std::optional<RegVal> word;
-    if (source) {
-        word = source->capturedDasicsWord();
-        DPRINTF(O3RegPressure,
-                "%s save-forward tid=%u save=%llu load=%llu sq=%d va=%#x "
-                "pa=%#x data=%#x retained=%u sent=%u\n",
-                UnifiedRenameMap::dasicsTraceBank(load->destRegIdx(0)), lsqID,
-                tag, load->seqNum, source->instruction()->sqIdx,
-                req->getVaddr(), req->getPaddr(), *word,
-                source->retainedSave(), source->request()->isSent());
-    } else {
-        // A failed spill retains the private architectural register. Guest
-        // writes to the slot have normal memory semantics after publication.
-        word = cpu->readRecoveredDasicsSave(lsqID, load->destRegIdx(0), tag);
-    }
-    if (!word) {
-        return std::nullopt;
-    }
+    const auto word = source->capturedDasicsWord();
+    DPRINTF(O3RegPressure,
+            "%s save-forward tid=%u save=%llu load=%llu sq=%d va=%#x "
+            "pa=%#x data=%#x retained=%u sent=%u\n",
+            UnifiedRenameMap::dasicsTraceBank(load->destRegIdx(0)), lsqID, tag,
+            load->seqNum, source->instruction()->sqIdx, req->getVaddr(),
+            req->getPaddr(), word, source->retainedSave(),
+            source->request()->isSent());
 
     assert(!request->isAnyOutstandingRequest());
     if (!load->memData) {
         load->memData = new uint8_t[sizeof(RegVal)];
     }
-    const RegVal encoded = htole(*word);
+    const RegVal encoded = htole(word);
     memcpy(load->memData, &encoded, sizeof(encoded));
     PacketPtr pkt = Packet::createRead(req);
     pkt->dataStatic(load->memData);
@@ -2270,7 +2269,7 @@ LSQUnit::write(LSQRequest *request, uint8_t *data, ssize_t store_idx)
     // still overlaps can wait for completion instead of issuing every cycle.
     wakeBackupWaiters(store->seqNum);
     if (entry.holdsBackup() && !validDasicsSaveWrite(entry)) {
-        entry.recoverDasicsSave();
+        entry.failDasicsSave();
         request->setStateToFault();
         return std::make_shared<RiscvISA::AddressFault>(
             request->getVaddr(), RiscvISA::ExceptionCode::STORE_ACCESS);
@@ -2390,27 +2389,12 @@ SQEntry::capturedDasicsWord() const
 }
 
 void
-SQEntry::recordDasicsPA(Addr pa)
-{
-    const auto &inst = instruction();
-    assert(valid() && holdsBackup() && inst->isDasicsSave());
-    panic_if(inst->physEffAddr != pa,
-             "Mismatched DASICS SAVE translation for %llu", inst->seqNum);
-    originalPAValid = true;
-}
-
-void
-SQEntry::recoverDasicsSave()
+SQEntry::failDasicsSave()
 {
     const auto &inst = instruction();
     if (holdsBackup()) {
-        // The recovered word can outlive this SQ entry and its instruction.
-        const auto original_pa = originalPAValid
-                                     ? std::optional<Addr>(inst->physEffAddr)
-                                     : std::nullopt;
-        inst->cpu->recoverDasicsSave(inst->threadNumber, inst->srcRegIdx(0),
-                                     inst->seqNum, capturedDasicsWord(),
-                                     original_pa);
+        inst->cpu->failDasicsSave(inst->threadNumber, inst->srcRegIdx(0),
+                                  inst->seqNum);
         ownsBackup = false;
         size() = 0;
     }
@@ -2428,7 +2412,6 @@ SQEntry::clear()
 #if USE_DASICS
     dataCaptured = false;
     ownsBackup = false;
-    originalPAValid = false;
     retainedDasicsSave = false;
 #endif
     _canWB = _completed = _committed = _isAllZeros = false;

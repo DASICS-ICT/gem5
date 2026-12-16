@@ -860,7 +860,7 @@ LSQ::pushRequest(const DynInstPtr& inst, bool isLoad, uint8_t *data,
                 if (inst->sqIdx >= 0) {
                     auto &entry = thread[tid]->storeQueue[inst->sqIdx];
 #if USE_DASICS
-                    entry.recoverDasicsSave();
+                    entry.failDasicsSave();
 #endif
                     entry.setRequest(nullptr);
                 }

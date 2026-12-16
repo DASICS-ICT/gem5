@@ -308,6 +308,11 @@ Commit::startupStage()
 void
 Commit::clearStates(ThreadID tid)
 {
+#if USE_DASICS
+    // Only thread teardown may clear a delivered terminal fault.
+    assert(!saveFailed(tid) || saveFailure[tid] == SaveTrapDelivered);
+    saveFailure[tid] = 0;
+#endif
     commitStatus[tid] = Idle;
     changedROBNumEntries[tid] = false;
     checkEmptyROB[tid] = false;
@@ -748,6 +753,50 @@ Commit::propagateInterrupt()
         toIEW->commitInfo[0].interruptPending = true;
 }
 
+#if USE_DASICS
+void
+Commit::postSaveFailure(ThreadID tid, const RegId &reg)
+{
+    assert(numThreads == 1 && tid == 0);
+    if (!saveFailed(tid)) {
+        saveFailure[tid] = UnifiedRenameMap::dasicsMaskBit(reg);
+        assert(saveFailure[tid] && saveFailure[tid] < SaveTrapDelivered);
+    }
+}
+
+void
+Commit::deliverSaveFailure(ThreadID tid)
+{
+    const auto id = saveFailure[tid];
+    if (!id || id == SaveTrapDelivered) {
+        return;
+    }
+    // Finish redirects already in flight. Neither state permits retirement.
+    // Do not wait for a ready ROB head or SQ drain. The SAVE can have
+    // left the ROB, or its SQ entry can be waiting for older work.
+    _nextStatus = Active;
+    if (commitStatus[tid] == ROBSquashing ||
+        commitStatus[tid] == TrapPending) {
+        return;
+    }
+    assert(!trapInFlight[tid] && !thread[tid]->noSquashFromTC);
+    const auto fault = cpu->dasicsSaveFailureFault(tid, id);
+    saveFailure[tid] = SaveTrapDelivered;
+
+    // Drop the local interrupt notification, leaving the controller
+    // pending. The terminal fault must precede normal retirement.
+    if (interrupt != NoFault) {
+        interrupt = NoFault;
+        toIEW->commitInfo[tid].clearInterrupt = true;
+    }
+    thread[tid]->noSquashFromTC = true;
+    cpu->trap(fault, tid, nullStaticInstPtr);
+    thread[tid]->noSquashFromTC = false;
+    commitStatus[tid] = TrapPending;
+    generateTrapEvent(tid, fault);
+}
+#endif
+
 void
 Commit::commit()
 {
@@ -786,6 +835,11 @@ Commit::commit()
             squashFromSquashAfter(tid);
         }
 
+#if USE_DASICS
+        if (GEM5_UNLIKELY(saveFailed(tid))) {
+            deliverSaveFailure(tid);
+        }
+#endif
         // Squashed sequence number must be older than youngest valid
         // instruction in the ROB. This prevents squashes from younger
         // instructions overriding squashes from older instructions.
