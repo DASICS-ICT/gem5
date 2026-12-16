@@ -592,13 +592,21 @@ class Rename
 
     RestoreState restoreState[MaxThreads];
 
-    // A generation lasts until its LEAVE retires. A retired overwrite makes
-    // the protected physical register eligible for borrowing.
+    // Only Held can lend a P. Reserved excludes it from subsequent selections
+    // until SAVE transfers recovery or the uncaptured SAVE is squashed.
+    enum class CandidateState : uint8_t
+    {
+        Inactive,
+        Held,
+        Reserved
+    };
+
+    // The generation lasts until LEAVE retires, even after P is detached.
     struct SaveCandidate
     {
         PhysRegIdPtr phys = nullptr;
         InstSeqNum generation = 0;
-        bool held = false;
+        CandidateState state = CandidateState::Inactive;
     };
     std::array<SaveCandidate, UnifiedRenameMap::NumDasicsSaveRegs> candidates;
 
@@ -645,6 +653,8 @@ class Rename
         /** Return the live owner of this SAVE, or zero after its squash. */
         InstSeqNum borrowerSeqNum(InstSeqNum save_sn) const;
     };
+    SaveCandidate &reservedCandidate(InstSeqNum save_sn,
+                                     const PendingBorrow &borrow);
     void moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
                           PendingBorrow &borrow);
     void freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
@@ -676,19 +686,17 @@ class Rename
     using BorrowMap = std::map<InstSeqNum, PendingBorrow>;
     struct BorrowBank
     {
+        // After capture the candidate no longer owns P, but this entry
+        // remains until the borrower retires or is cleaned up.
         BorrowMap bySave;
-        // A reservation lasts until its borrower retires or is cleaned up.
         unsigned limit = 0;
         bool
         full() const
         {
             return limit && bySave.size() >= limit;
         }
-        // Indexed by the physical ID within this bank. A borrower can make
-        // its PR scoreboard-ready before its reservation is released.
-        std::vector<bool> reserved;
-        void reserve(InstSeqNum save_sn, const PendingBorrow &borrow);
-        BorrowMap::iterator release(BorrowMap::iterator it);
+        void reserve(InstSeqNum save_sn, const RegId &source,
+                     SaveCandidate &candidate);
     };
     // The probe supports one hardware thread. GPR and FPR reservations have
     // independent ownership even when their bank-local PR indices coincide.
