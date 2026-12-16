@@ -592,26 +592,25 @@ class Rename
 
     RestoreState restoreState[MaxThreads];
 
-    // Only Held can lend a P. Reserved excludes it from subsequent selections
-    // until SAVE transfers recovery or the uncaptured SAVE is squashed.
+    // Only Inactive is outside the committed protection generation.
+    // Protected includes a memory-backed slot with no physical mapping.
     enum class CandidateState : uint8_t
     {
         Inactive,
+        Protected,
         Held,
         Reserved
     };
 
-    // The generation lasts until LEAVE retires, even after P is detached.
     struct SaveCandidate
     {
         PhysRegIdPtr phys = nullptr;
-        InstSeqNum generation = 0;
         CandidateState state = CandidateState::Inactive;
 
         bool
-        validGeneration(InstSeqNum save_sn) const
+        isProtected() const
         {
-            return generation && generation < save_sn;
+            return state != CandidateState::Inactive;
         }
     };
     std::array<SaveCandidate, UnifiedRenameMap::NumDasicsSaveRegs> candidates;
@@ -622,8 +621,8 @@ class Rename
         return candidates[UnifiedRenameMap::dasicsSaveRegIndex(reg)];
     }
 
-    // The source candidate keeps its generation until LEAVE retires.
-    // Capture detaches P, so the reservation still needs its own P.
+    // The source remains protected until LEAVE retires. Capture detaches
+    // P from the candidate, so the reservation still needs its own P.
     struct PendingBorrow
     {
         PhysRegIdPtr phys;
@@ -655,10 +654,19 @@ class Rename
         /** Return the live owner of this SAVE, or zero after its squash. */
         InstSeqNum borrowerSeqNum(InstSeqNum save_sn) const;
     };
+
+    InstSeqNum
+    candidateGeneration(const RegId &reg)
+    {
+        return saveCandidate(reg).isProtected()
+                   ? borrowBanks[reg.classValue()].generation
+                   : 0;
+    }
+
     InstSeqNum
     borrowGeneration(const PendingBorrow &borrow)
     {
-        return saveCandidate(borrow.archReg()).generation;
+        return candidateGeneration(borrow.archReg());
     }
 
     SaveCandidate &reservedCandidate(InstSeqNum save_sn,
@@ -697,7 +705,15 @@ class Rename
         // After capture the candidate no longer owns P, but this entry
         // remains until the borrower retires or is cleaned up.
         BorrowMap bySave;
+        // One nonempty PROREG per bank is allowed between LEAVEs.
+        InstSeqNum generation = 0;
         unsigned limit = 0;
+        bool
+        validGeneration(InstSeqNum save_sn) const
+        {
+            return generation && generation < save_sn;
+        }
+
         bool
         full() const
         {
