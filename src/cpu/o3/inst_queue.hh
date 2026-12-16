@@ -445,7 +445,7 @@ class InstructionQueue
     };
     struct DasicsSaveDependency
     {
-        InstSeqNum owner;
+        // A permit can arrive before the borrower is dispatched.
         DynInstPtr borrower;
         SavePermit permit = SavePermit::Pending;
         // The ordinary wakeup (including memory dependencies) is an
@@ -454,7 +454,7 @@ class InstructionQueue
     };
     void releaseDasicsBorrower(const DynInstPtr &inst);
     void completeDasicsSaveDependency(ThreadID tid, InstSeqNum save_sn);
-    // Keyed by the prefix's sequence number, in the same order as its owner.
+    // The SAVE key also identifies the owner before its pointer is available.
     std::map<InstSeqNum, DasicsSaveDependency> dasicsSaveDeps[MaxThreads];
 #endif
 

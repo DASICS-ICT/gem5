@@ -44,12 +44,14 @@
 #ifndef __CPU_O3_CPU_HH__
 #define __CPU_O3_CPU_HH__
 
+#include <cassert>
 #include <list>
 #include <optional>
 #include <queue>
 #include <vector>
 
 #include "arch/generic/pcstate.hh"
+#include "base/intmath.hh"
 #include "base/statistics.hh"
 #include "config/use_dasics.hh"
 #include "cpu/activity.hh"
@@ -583,6 +585,18 @@ class CPU : public BaseCPU
 
     /** Leave room for up to three source restores before a fetched op. */
     static constexpr InstSeqNum FetchSeqStride = USE_DASICS ? 4 : 1;
+
+#if USE_DASICS
+    /** Only for internal prefixes in the gap below an aligned fetch SN. */
+    static constexpr InstSeqNum
+    dasicsPrefixOwner(InstSeqNum prefix_sn)
+    {
+        static_assert(isPowerOf2(FetchSeqStride));
+        const auto owner = roundUp(prefix_sn, FetchSeqStride);
+        assert(owner > prefix_sn);
+        return owner;
+    }
+#endif
 
     /** The next sequence number to allocate at Fetch. */
     InstSeqNum globalSeqNum;

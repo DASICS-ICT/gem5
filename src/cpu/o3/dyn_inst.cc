@@ -436,12 +436,7 @@ DynInst::dasicsPrefixOwner() const
         return 0;
     }
 
-    // Fetch numbers are aligned. All prefixes occupy the intervening
-    // sequence numbers immediately below their owner's number.
-    static_assert(isPowerOf2(CPU::FetchSeqStride));
-    const auto owner = roundUp(seqNum, CPU::FetchSeqStride);
-    assert(owner > seqNum);
-    return owner;
+    return CPU::dasicsPrefixOwner(seqNum);
 }
 
 Fault

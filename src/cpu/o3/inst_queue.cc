@@ -791,13 +791,13 @@ InstructionQueue::insert(const DynInstPtr &new_inst)
 #if USE_DASICS
     if (new_inst->isDasicsSave()) {
         auto &deps = dasicsSaveDeps[new_inst->threadNumber];
-        DasicsSaveDependency dep{new_inst->dasicsPrefixOwner(), nullptr};
-        const bool inserted = deps.emplace(new_inst->seqNum, dep).second;
+        const bool inserted = deps.try_emplace(new_inst->seqNum).second;
         panic_if(!inserted, "Duplicate DASICS SAVE %llu", new_inst->seqNum);
     } else if (new_inst->isDasicsSaveBorrower()) {
         auto &deps = dasicsSaveDeps[new_inst->threadNumber];
         const auto pos = deps.find(new_inst->dasicsBorrowSave());
-        panic_if(pos == deps.end() || pos->second.owner != new_inst->seqNum ||
+        panic_if(pos == deps.end() ||
+                     CPU::dasicsPrefixOwner(pos->first) != new_inst->seqNum ||
                      pos->second.borrower || !new_inst->waitingForDasicsSave,
                  "Unexpected DASICS SAVE borrower %llu", new_inst->seqNum);
         pos->second.borrower = new_inst;
@@ -1490,7 +1490,7 @@ InstructionQueue::squash(ThreadID tid)
     auto &deps = dasicsSaveDeps[tid];
     while (!deps.empty()) {
         const auto youngest = std::prev(deps.end());
-        if (youngest->second.owner <= squashedSeqNum[tid]) {
+        if (CPU::dasicsPrefixOwner(youngest->first) <= squashedSeqNum[tid]) {
             break;
         }
         // The boundary can retain SAVE while discarding its borrower.
@@ -1776,8 +1776,10 @@ InstructionQueue::completeDasicsSaveDependency(ThreadID tid,
         return;
     }
     const auto &commit = fromCommit->commitInfo[tid];
-    if ((commit.squash && dep.owner > commit.doneSeqNum) ||
-        iewStage->hasOlderRedirect(tid, dep.owner)) {
+    const auto owner = CPU::dasicsPrefixOwner(pos->first);
+    assert(!dep.borrower || dep.borrower->seqNum == owner);
+    if ((commit.squash && owner > commit.doneSeqNum) ||
+        iewStage->hasOlderRedirect(tid, owner)) {
         dep.permit = SavePermit::Canceled;
         return;
     }

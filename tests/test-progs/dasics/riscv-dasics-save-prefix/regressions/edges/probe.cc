@@ -233,8 +233,9 @@ split_live_reservations()
     const auto [selected, twin] = liveTwins();
     const auto bank_id =
         deps.at(selected).borrower->renamedDestIdx(0)->classValue();
-    const auto owner = deps.at(selected).owner;
+    const auto owner = deps.at(selected).borrower->seqNum;
     assert(owner == selected + 1);
+    assert(CPU::dasicsPrefixOwner(selected) == owner);
     auto &bank = rename.borrowBanks[bank_id];
     const auto p = bank.bySave.at(selected).phys;
     const auto twin_p = deps.at(twin).borrower->renamedDestIdx(0);
