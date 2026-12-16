@@ -876,7 +876,9 @@ Rename::renameInsts(ThreadID tid)
             const auto load =
                 cpu->makeDasicsLoad(inst, source, slot, popCount(mask));
             const auto it = backups[tid].find(source);
-            if (it != backups[tid].end() && it->second.needsValue()) {
+            // The speculative RAT already selected a readable slot.
+            // An outstanding write still identifies its forwarding source.
+            if (it != backups[tid].end()) {
                 load->setDasicsRestoreSave(it->second.save);
                 DPRINTF(O3RegPressure,
                         "%s load-backup tid=%u sn=%llu save=%llu addr=%#x\n",
@@ -1592,13 +1594,7 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
         }
         if (!prev_reg) {
             // Superseding a memory-backed mapping releases no physical ID.
-            auto it = backups[tid].find(entry.archReg);
-            if (it != backups[tid].end() && entry.newPhysReg && candidate &&
-                !candidate->isProtected()) {
-                // A committed LOAD or overwrite consumes the old value.
-                // A pending write still owns its slot until its response.
-                it->second.consumePending();
-            }
+            // The outstanding tag remains live until completion.
             continue;
         }
         if (candidate && candidate->state == CandidateState::ProtectedP) {

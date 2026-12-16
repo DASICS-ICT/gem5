@@ -685,41 +685,12 @@ class Rename
     void freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
                              const PendingBorrow &borrow);
 
-    // Entries represent pending SQ writes. Consumption changes the need
-    // for forwarding but cannot release the frame slot early.
+    // The table tracks pending writes only. The speculative RAT
+    // determines whether the caller needs a context-slot LOAD.
     struct SaveBackup
     {
-        enum class State : uint8_t
-        {
-            PendingConsumed = 0,
-            PendingNeeded = 1
-        };
-
         const InstSeqNum save;
-
         explicit SaveBackup(InstSeqNum sn) : save(sn) {}
-
-        State
-        state() const
-        {
-            return status;
-        }
-
-        bool
-        needsValue() const
-        {
-            return status == State::PendingNeeded;
-        }
-
-        void
-        consumePending()
-        {
-            assert(status == State::PendingNeeded);
-            status = State::PendingConsumed;
-        }
-
-      private:
-        State status = State::PendingNeeded;
     };
     // RegId includes the bank. The SAVE tag survives LEAVE and inheritance
     // of a not-yet-read slot by a later protection generation.
