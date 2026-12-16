@@ -690,23 +690,86 @@ class Rename
     void freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
                              const PendingBorrow &borrow);
 
-    // Only active slots need metadata. The SQ owns the normal payload
-    // independently of the borrower's rename history.
+    // Map membership represents an occupied backup slot. Only a pending
+    // write can outlive a committed use of the caller's old value.
     struct SaveBackup
     {
-        InstSeqNum save;
-        // After the last committed use, a pending write still owns its slot.
-        bool valueNeeded = true;
-        // A canceled or invalid write leaves its captured word on chip until
-        // the architectural value is replaced. Normal data stays in the SQ.
-        struct RecoveredWord
+        enum class State : uint8_t
         {
-            RegVal value;
-            // A later LOAD can consume the word only at the same translated
-            // address. Some failed SAVE requests never acquire a PA.
-            std::optional<Addr> physicalAddress;
+            PendingConsumed = 0,
+            PendingNeeded = 1,
+            RecoveredNoPA = 2,
+            RecoveredWithPA = 3
         };
-        std::optional<RecoveredWord> recovered = std::nullopt;
+
+        const InstSeqNum save;
+
+        explicit SaveBackup(InstSeqNum sn) : save(sn) {}
+
+        State
+        state() const
+        {
+            return status;
+        }
+
+        bool
+        needsValue() const
+        {
+            return status != State::PendingConsumed;
+        }
+
+        bool
+        isRecovered() const
+        {
+            return status == State::RecoveredNoPA ||
+                   status == State::RecoveredWithPA;
+        }
+
+        bool
+        hasOriginalPA() const
+        {
+            return status == State::RecoveredWithPA;
+        }
+
+        void
+        consumePending()
+        {
+            assert(status == State::PendingNeeded);
+            status = State::PendingConsumed;
+        }
+
+        void
+        recover(RegVal bits, std::optional<Addr> original_pa)
+        {
+            assert(status == State::PendingNeeded);
+            value = bits;
+            if (original_pa) {
+                pa = *original_pa;
+                status = State::RecoveredWithPA;
+            } else {
+                status = State::RecoveredNoPA;
+            }
+        }
+
+        RegVal
+        recoveredValue() const
+        {
+            assert(isRecovered());
+            return value;
+        }
+
+        Addr
+        originalPA() const
+        {
+            assert(hasOriginalPA());
+            return pa;
+        }
+
+      private:
+        State status = State::PendingNeeded;
+        // Validity is encoded by status. Zero is valid for either payload.
+        RegVal value = 0;
+        Addr pa = 0;
     };
     // RegId includes the bank. The SAVE tag survives LEAVE and inheritance
     // of a not-yet-read slot by a later protection generation.

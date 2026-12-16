@@ -315,7 +315,7 @@ Rename::clearStates(ThreadID tid)
 #if USE_DASICS
     regLoanPolicies[tid] = {};
     for (const auto &entry : backups[tid]) {
-        assert(entry.second.recovered);
+        assert(entry.second.isRecovered());
     }
     backups[tid].clear();
 #endif
@@ -878,7 +878,7 @@ Rename::renameInsts(ThreadID tid)
             const auto load =
                 cpu->makeDasicsLoad(inst, source, slot, popCount(mask));
             const auto it = backups[tid].find(source);
-            if (it != backups[tid].end() && it->second.valueNeeded) {
+            if (it != backups[tid].end() && it->second.needsValue()) {
                 load->setDasicsRestoreSave(it->second.save);
                 DPRINTF(O3RegPressure,
                         "%s load-backup tid=%u sn=%llu save=%llu addr=%#x\n",
@@ -1599,10 +1599,10 @@ Rename::removeFromHistory(InstSeqNum inst_seq_num, ThreadID tid)
                 !candidate->isProtected()) {
                 // A committed LOAD or overwrite consumes the old value.
                 // A pending write still owns its slot until its response.
-                if (it->second.recovered) {
+                if (it->second.isRecovered()) {
                     backups[tid].erase(it);
                 } else {
-                    it->second.valueNeeded = false;
+                    it->second.consumePending();
                 }
             }
             continue;
@@ -1894,7 +1894,7 @@ Rename::completeDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn)
     auto &slots = backups[tid];
     const auto it = slots.find(reg);
     panic_if(it == slots.end() || it->second.save != save_sn ||
-                 it->second.recovered,
+                 it->second.isRecovered(),
              "Unexpected DASICS SAVE response %llu", save_sn);
     slots.erase(it);
 }
@@ -1905,11 +1905,11 @@ Rename::recoverDasicsSave(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
 {
     auto it = backups[tid].find(reg);
     panic_if(it == backups[tid].end() || it->second.save != save_sn ||
-                 it->second.recovered,
+                 it->second.isRecovered(),
              "Unexpected DASICS SAVE recovery %llu", save_sn);
     auto &backup = it->second;
-    if (backup.valueNeeded) {
-        backup.recovered = SaveBackup::RecoveredWord{value, original_pa};
+    if (backup.needsValue()) {
+        backup.recover(value, original_pa);
     } else {
         backups[tid].erase(reg);
     }
@@ -1927,9 +1927,10 @@ Rename::validDasicsRestore(ThreadID tid, const RegId &reg, InstSeqNum save_sn,
     const auto &backup = it->second;
     // The frame and address space stay fixed by contract. The LSQ still
     // checks the request VA, and a recovered word requires its original PA.
+    // A consumed pending write must still match its original SAVE tag.
     return backup.save == save_sn &&
-           (!load_pa || !backup.recovered ||
-            backup.recovered->physicalAddress == load_pa);
+           (!load_pa || !backup.isRecovered() ||
+            (backup.hasOriginalPA() && backup.originalPA() == *load_pa));
 }
 
 std::optional<RegVal>
@@ -1938,8 +1939,8 @@ Rename::readRecoveredDasicsSave(ThreadID tid, const RegId &reg,
 {
     const auto it = backups[tid].find(reg);
     if (it != backups[tid].end() && it->second.save == save_sn &&
-        it->second.recovered && it->second.recovered->physicalAddress) {
-        return it->second.recovered->value;
+        it->second.hasOriginalPA()) {
+        return it->second.recoveredValue();
     }
     return std::nullopt;
 }
