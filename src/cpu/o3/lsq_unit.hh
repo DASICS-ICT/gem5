@@ -136,8 +136,9 @@ class SQEntry : public LSQEntry
     bool dataCaptured = false;
     // Rename transferred the protected register to this particular entry.
     bool ownsBackup = false;
-    // Only a successful original write translation establishes PA identity.
-    std::optional<Addr> originalPA;
+    // The SAVE owns its translated PA in DynInst. Only a validated write
+    // may supply that address to recovery, including when the PA is zero.
+    bool originalPAValid = false;
     // Squashing the borrower leaves this authorized backup owned by the SQ.
     bool retainedDasicsSave = false;
 #endif
@@ -164,11 +165,7 @@ class SQEntry : public LSQEntry
     {
         return ownsBackup;
     }
-    void
-    recordDasicsPA(Addr pa)
-    {
-        originalPA = pa;
-    }
+    void recordDasicsPA(Addr pa);
     bool
     hasCapturedData() const
     {

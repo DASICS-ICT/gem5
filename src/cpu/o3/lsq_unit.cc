@@ -2390,13 +2390,27 @@ SQEntry::capturedDasicsWord() const
 }
 
 void
+SQEntry::recordDasicsPA(Addr pa)
+{
+    const auto &inst = instruction();
+    assert(valid() && holdsBackup() && inst->isDasicsSave());
+    panic_if(inst->physEffAddr != pa,
+             "Mismatched DASICS SAVE translation for %llu", inst->seqNum);
+    originalPAValid = true;
+}
+
+void
 SQEntry::recoverDasicsSave()
 {
     const auto &inst = instruction();
     if (holdsBackup()) {
+        // The recovered word can outlive this SQ entry and its instruction.
+        const auto original_pa = originalPAValid
+                                     ? std::optional<Addr>(inst->physEffAddr)
+                                     : std::nullopt;
         inst->cpu->recoverDasicsSave(inst->threadNumber, inst->srcRegIdx(0),
                                      inst->seqNum, capturedDasicsWord(),
-                                     originalPA);
+                                     original_pa);
         ownsBackup = false;
         size() = 0;
     }
@@ -2414,7 +2428,7 @@ SQEntry::clear()
 #if USE_DASICS
     dataCaptured = false;
     ownsBackup = false;
-    originalPA.reset();
+    originalPAValid = false;
     retainedDasicsSave = false;
 #endif
     _canWB = _completed = _committed = _isAllZeros = false;
