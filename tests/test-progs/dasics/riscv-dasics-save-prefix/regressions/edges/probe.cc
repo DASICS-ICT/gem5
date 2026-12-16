@@ -183,7 +183,7 @@ capture_live_twins()
                gen < sn);
         assert(owner->renamedDestIdx(0) == p && borrow.phys == p &&
                reg == inst->srcRegIdx(0) && reg.getNumPinnedWrites() == 0 &&
-               !borrow.recoveryMoved && hasReservation(p));
+               !rename.recoveryInSlot(borrow) && hasReservation(p));
         const RegVal expected =
             (p->is(IntRegClass) ? 0x400 : 0x500) + reg.index();
         assert(core->getReg(p, 0) == expected);
@@ -214,7 +214,7 @@ capture_live_twins()
         assert(word == bits && entry.hasCapturedData() &&
                entry.holdsBackup() && entry.capturedDasicsWord() == bits);
         assert(!deps.count(sn) && !owner->waitingForDasicsSave &&
-               bank.bySave.at(sn).recoveryMoved &&
+               rename.recoveryInSlot(bank.bySave.at(sn)) &&
                rename.backups[0].at(reg).save == sn && hasReservation(p) &&
                ready.size() == size + 1 && !iq.regScoreboard[p->flatIndex()]);
         const auto &candidate = rename.saveCandidate(reg);
@@ -317,7 +317,7 @@ split_live_reservations()
     // has been killed. Capture alone must not free its reservation.
     const bool moved = rename.captureDasicsSave(0, selected);
     iq.captureDasicsSave(0, selected);
-    assert(moved && orphan.recoveryMoved);
+    assert(moved && rename.recoveryInSlot(orphan));
     assert(candidate.state == Rename::CandidateState::ProtectedSlot &&
            !rename.restoreState[0].readableSavedMapping(source) &&
            rename.candidateGeneration(source) == generation &&

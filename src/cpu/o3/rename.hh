@@ -644,8 +644,6 @@ class Rename
         // A surviving SAVE keeps its reservation even if its owner is gone.
         bool borrowerSquashed = false;
         bool saveRetired = false;
-        // After capture, even a squash cannot return recovery to P.
-        bool recoveryMoved = false;
 
         PendingBorrow(const RegId &reg, PhysRegIdPtr phys)
             : phys(phys), archId(UnifiedRenameMap::dasicsMaskBit(reg))
@@ -739,6 +737,8 @@ class Rename
     // independent ownership even when their bank-local PR indices coincide.
     static_assert(IntRegClass == 0 && FloatRegClass == 1);
     std::array<BorrowBank, 2> borrowBanks;
+    bool recoveryInSlot(const PendingBorrow &borrow) const;
+    bool hasReserved(ThreadID tid) const;
     const BorrowMap::value_type *oldestBorrow(bool awaiting_recovery) const;
     const bool dasicsSaveProbe;
     const unsigned numBorrowCandidates;

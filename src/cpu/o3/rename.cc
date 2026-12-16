@@ -562,7 +562,7 @@ Rename::squash(const InstSeqNum &squash_seq_num, ThreadID tid)
                         tid, it->first, borrow.borrowerSeqNum(it->first),
                         borrow.phys->index(), borrowGeneration(borrow),
                         squash_seq_num);
-                if (borrow.recoveryMoved) {
+                if (recoveryInSlot(borrow)) {
                     freeAbandonedBorrow(tid, it->first, borrow);
                 } else {
                     // Only cancellation of SAVE itself makes P lendable again.
@@ -954,8 +954,11 @@ Rename::renameInsts(ThreadID tid)
         // Check here to make sure there are enough destination registers
         // to rename to.  Otherwise block.
 #if USE_DASICS
-        if (inst->staticInst->restoresProtectedRegs()) {
-            if (const auto *it = oldestBorrow(true)) {
+        if (inst->staticInst->restoresProtectedRegs() && hasReserved(tid)) {
+            // Only the trace needs the identity of the oldest blocker.
+            if (TRACING_ON && debug::O3RegPressure) {
+                const auto *it = oldestBorrow(true);
+                panic_if(!it, "DASICS LEAVE blocked without a pending SAVE");
                 const auto &borrow = it->second;
                 DPRINTF(O3RegPressure,
                         "%s leave-wait tid=%u sn=%llu "
@@ -964,9 +967,9 @@ Rename::renameInsts(ThreadID tid)
                         tid, inst->seqNum, it->first,
                         borrow.borrowerSeqNum(it->first),
                         borrowGeneration(borrow));
-                insts_to_rename.push_front(inst);
-                break;
             }
+            insts_to_rename.push_front(inst);
+            break;
         }
         const bool reserved = inst->isDasicsSaveBorrower();
 #endif
@@ -1422,8 +1425,7 @@ Rename::doSquash(const InstSeqNum &squashed_seq_num, ThreadID tid)
                 const auto &borrow = bank.bySave.at(save_sn);
                 assert(hb_it->newPhysReg == borrow.phys &&
                        hb_it->instSeqNum == borrow.borrowerSeqNum(save_sn));
-                // The reservation tracks whether the saved value has moved
-                // out of P. Squash disposes of the abandoned P once.
+                // Squash checks the protected source before disposing of P.
                 hb_it->newPhysReg->setNumPinnedWritesToComplete(0);
                 DPRINTF(O3RegPressure,
                         "%s borrow-undo tid=%u sn=%llu arch=%u phys=%u "
@@ -1756,14 +1758,37 @@ Rename::BorrowBank::reserve(InstSeqNum save_sn, const BorrowSource &source,
     candidate.state = CandidateState::Reserved;
 }
 
+bool
+Rename::recoveryInSlot(const PendingBorrow &borrow) const
+{
+    // Only a live SAVE identifies the source generation. A later PROREG
+    // can inherit the slot after the reservation has been removed.
+    assert(dasicsSaveProbe && numThreads == 1);
+    const auto index = UnifiedRenameMap::dasicsSaveRegIndex(borrow.archReg());
+    const auto state = committedCandidates.at(0)[index].state;
+    panic_if(state != CandidateState::Reserved &&
+                 state != CandidateState::ProtectedSlot,
+             "Invalid DASICS recovery state for source %u", borrow.archId);
+    return state == CandidateState::ProtectedSlot;
+}
+
+bool
+Rename::hasReserved(ThreadID tid) const
+{
+    // Captured SAVEs can still have live borrowers when LEAVE renames.
+    const auto &table = committedCandidates.at(tid);
+    return std::any_of(table.begin(), table.end(), [](const auto &candidate) {
+        return candidate.state == CandidateState::Reserved;
+    });
+}
+
 Rename::SaveCandidate &
 Rename::reservedCandidate(ThreadID tid, InstSeqNum save_sn,
                           const PendingBorrow &borrow)
 {
     const auto reg = borrow.archReg();
     auto &candidate = saveCandidate(reg, tid);
-    panic_if(borrow.recoveryMoved ||
-                 candidate.state != CandidateState::Reserved ||
+    panic_if(candidate.state != CandidateState::Reserved ||
                  restoreState[tid].readableSavedMapping(reg) != borrow.phys ||
                  !borrowBanks[reg.classValue()].validGeneration(save_sn),
              "Invalid protected mapping for DASICS SAVE %llu", save_sn);
@@ -1776,8 +1801,9 @@ Rename::oldestBorrow(bool awaiting_recovery) const
     const BorrowMap::value_type *oldest = nullptr;
     for (const auto &bank : borrowBanks) {
         const auto it = std::find_if(
-            bank.bySave.begin(), bank.bySave.end(), [=](const auto &entry) {
-                return !awaiting_recovery || !entry.second.recoveryMoved;
+            bank.bySave.begin(), bank.bySave.end(),
+            [this, awaiting_recovery](const auto &entry) {
+                return !awaiting_recovery || !recoveryInSlot(entry.second);
             });
         if (it != bank.bySave.end() &&
             (!oldest || it->first < oldest->first)) {
@@ -1795,7 +1821,6 @@ Rename::moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
     auto &candidate = reservedCandidate(tid, save_sn, borrow);
     restoreState[tid].moveToContextSlot(reg, borrow.phys);
     candidate.state = CandidateState::ProtectedSlot;
-    borrow.recoveryMoved = true;
     DPRINTF(O3RegPressure,
             "%s save-resident tid=%u sn=%llu owner=%llu arch=%u "
             "phys=%u gen=%llu addr=%#x\n",
@@ -1894,9 +1919,7 @@ void
 Rename::freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
                             const PendingBorrow &borrow)
 {
-    assert(borrow.recoveryMoved &&
-           saveCandidate(borrow.archReg(), tid).state ==
-               CandidateState::ProtectedSlot);
+    assert(recoveryInSlot(borrow));
     DPRINTF(O3RegPressure, "%s save-free tid=%u sn=%llu phys=%u gen=%llu\n",
             UnifiedRenameMap::dasicsTraceBank(borrow.archReg()), tid, save_sn,
             borrow.phys->index(), borrowGeneration(borrow));
@@ -1914,7 +1937,7 @@ Rename::retireDasicsSave(ThreadID tid, InstSeqNum save_sn)
         auto &borrow = it->second;
         panic_if(borrow.saveRetired, "DASICS SAVE %llu retired twice",
                  save_sn);
-        panic_if(!borrow.recoveryMoved,
+        panic_if(!recoveryInSlot(borrow),
                  "DASICS SAVE %llu retired without capture", save_sn);
         borrow.saveRetired = true;
         if (borrow.borrowerSquashed) {
