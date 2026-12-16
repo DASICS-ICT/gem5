@@ -163,11 +163,13 @@ capture_live_twins()
         const auto p = inst->renamedSrcIdx(0);
         const auto &bank = rename.borrowBanks[p->classValue()];
         const auto &borrow = bank.bySave.at(sn);
+        const auto reg = borrow.archReg();
         assert(owner->renamedDestIdx(0) == p && borrow.phys == p &&
-               borrow.archReg == inst->srcRegIdx(0) && !borrow.recoveryMoved &&
-               bank.reserved.at(p->index()) && p->isReclaimBlocked());
+               reg == inst->srcRegIdx(0) && reg.getNumPinnedWrites() == 0 &&
+               !borrow.recoveryMoved && bank.reserved.at(p->index()) &&
+               p->isReclaimBlocked());
         const RegVal expected =
-            (p->is(IntRegClass) ? 0x400 : 0x500) + borrow.archReg.index();
+            (p->is(IntRegClass) ? 0x400 : 0x500) + reg.index();
         assert(core->getReg(p, 0) == expected);
         return entry;
     };
@@ -179,7 +181,7 @@ capture_live_twins()
         const auto p = save->renamedSrcIdx(0);
         const auto sn = save->seqNum;
         const auto &bank = rename.borrowBanks[p->classValue()];
-        const auto &reg = bank.bySave.at(sn).archReg;
+        const auto reg = bank.bySave.at(sn).archReg();
         const RegVal bits =
             (reg.is(IntRegClass) ? 0x400 : 0x500) + reg.index();
         const auto &ready = iq.readyInsts[owner->opClass()];

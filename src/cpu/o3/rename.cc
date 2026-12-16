@@ -560,8 +560,8 @@ Rename::squash(const InstSeqNum &squash_seq_num, ThreadID tid)
                 DPRINTF(O3RegPressure,
                         "%s save-cancel tid=%u sn=%llu owner=%llu phys=%u "
                         "gen=%llu boundary=%llu\n",
-                        UnifiedRenameMap::dasicsTraceBank(borrow.archReg), tid,
-                        it->first, borrow.borrowerSeqNum(it->first),
+                        UnifiedRenameMap::dasicsTraceBank(borrow.archReg()),
+                        tid, it->first, borrow.borrowerSeqNum(it->first),
                         borrow.phys->index(), borrow.generation,
                         squash_seq_num);
                 if (borrow.recoveryMoved) {
@@ -957,8 +957,8 @@ Rename::renameInsts(ThreadID tid)
                 DPRINTF(O3RegPressure,
                         "%s leave-wait tid=%u sn=%llu "
                         "save=%llu owner=%llu gen=%llu\n",
-                        UnifiedRenameMap::dasicsTraceBank(borrow.archReg), tid,
-                        inst->seqNum, it->first,
+                        UnifiedRenameMap::dasicsTraceBank(borrow.archReg()),
+                        tid, inst->seqNum, it->first,
                         borrow.borrowerSeqNum(it->first), borrow.generation);
                 insts_to_rename.push_front(inst);
                 break;
@@ -1750,7 +1750,7 @@ void
 Rename::moveBorrowToSlot(ThreadID tid, InstSeqNum save_sn,
                          PendingBorrow &borrow)
 {
-    const auto &reg = borrow.archReg;
+    const auto reg = borrow.archReg();
     auto &candidate = saveCandidate(reg);
     panic_if(borrow.recoveryMoved || !candidate.held ||
                  candidate.phys != borrow.phys ||
@@ -1786,7 +1786,7 @@ Rename::captureDasicsSave(ThreadID tid, InstSeqNum save_sn)
             continue;
         }
         auto &borrow = it->second;
-        const auto &reg = borrow.archReg;
+        const auto reg = borrow.archReg();
         assert(bank.reserved.at(borrow.phys->index()));
         const auto slot = cpu->dasicsContextSlotAddr(tid, reg);
         const auto as = cpu->dasicsAddressSpace(tid);
@@ -1862,7 +1862,7 @@ Rename::freeAbandonedBorrow(ThreadID tid, InstSeqNum save_sn,
 {
     assert(borrow.recoveryMoved && !borrow.phys->isReclaimBlocked());
     DPRINTF(O3RegPressure, "%s save-free tid=%u sn=%llu phys=%u gen=%llu\n",
-            UnifiedRenameMap::dasicsTraceBank(borrow.archReg), tid, save_sn,
+            UnifiedRenameMap::dasicsTraceBank(borrow.archReg()), tid, save_sn,
             borrow.phys->index(), borrow.generation);
     freeingInProgress[tid].push_back(borrow.phys);
 }
