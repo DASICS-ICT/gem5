@@ -41,6 +41,8 @@
 
 #include "cpu/o3/lsq_unit.hh"
 
+#include <algorithm>
+
 #include "arch/generic/debugfaults.hh"
 #include "arch/generic/mmu.hh"
 #include "base/cprintf.hh"
@@ -1797,144 +1799,269 @@ LSQUnit::wakeBackupWaiters(InstSeqNum store_sn)
     cpu->wakeCPU("dasics_load_retry");
     cpu->activityThisCycle();
 }
+#endif
 
-std::optional<Fault>
-LSQUnit::readPendingDasicsSave(LSQRequest *request)
+LSQUnit::AddrRangeCoverage
+LSQUnit::storeCoverage(const RequestPtr &req, SQEntry &store)
 {
+    using Coverage = AddrRangeCoverage;
+    const auto &inst = store.instruction();
+    if (!store.size() || inst->strictlyOrdered()) {
+        return Coverage::NoAddrRangeCoverage;
+    }
+
+    const auto &store_req = store.request()->mainReq();
+    if (store_req && store_req->isCacheMaintenance()) {
+        return Coverage::NoAddrRangeCoverage;
+    }
+
+    assert(inst->effAddrValid());
+    const Addr start = req->getVaddr();
+    const Addr end = start + req->getSize();
+    const Addr store_start = inst->effAddr;
+    const Addr store_end = store_start + store.size();
+    const bool covers_start = start >= store_start;
+    const bool covers_end = end <= store_end;
+    const bool starts_before_end = start < store_end;
+    const bool ends_after_start = end > store_start;
+
+    // Preserve the ordinary SQ's range rules, including LL/SC and atomics.
+    if (!inst->isAtomic() && covers_start && covers_end && !req->isLLSC()) {
+        return store_req->isMasked() ? Coverage::PartialAddrRangeCoverage
+                                     : Coverage::FullAddrRangeCoverage;
+    }
+    if ((!req->isLLSC() && ((covers_start && starts_before_end) ||
+                            (covers_end && ends_after_start) ||
+                            (starts_before_end && ends_after_start))) ||
+        ((req->isLLSC() || inst->isAtomic()) &&
+         (covers_start || ends_after_start) &&
+         (covers_end || starts_before_end))) {
+        return Coverage::PartialAddrRangeCoverage;
+    }
+    return Coverage::NoAddrRangeCoverage;
+}
+
+LSQUnit::Forwarding
+LSQUnit::findForwarding(LSQRequest *request)
+{
+    Forwarding result;
     const auto &load = request->instruction();
+    const auto &req = request->mainReq();
+    const bool ordinary = !load->isDataPrefetch() && !req->isLocalAccess();
+#if USE_DASICS
     const InstSeqNum tag = load->dasicsRestoreSave();
-    // Reject even untagged lazy LOADs renamed after removing a failed
-    // tag. The terminal context cannot fall back to stale frame bytes.
+    auto denied = [&]() {
+        Forwarding error;
+        error.fault = std::make_shared<RiscvISA::AddressFault>(
+            req->getVaddr(), RiscvISA::ExceptionCode::LOAD_ACCESS);
+        return error;
+    };
+    // A terminal failure can remove the tag before a later lazy restore.
     if (GEM5_UNLIKELY(load->isDasicsLoad() && cpu->dasicsSaveFailed(lsqID))) {
         DPRINTF(O3RegPressure, "SAVE-REJECT tid=%u load=%llu\n", lsqID,
                 load->seqNum);
-        return std::make_shared<RiscvISA::AddressFault>(
-            request->getVaddr(), RiscvISA::ExceptionCode::LOAD_ACCESS);
+        return denied();
     }
-    if (!tag && !cpu->hasPendingDasicsSaves(lsqID)) {
-        return std::nullopt;
+    if (tag && (!load->isDasicsLoad() || load->seqNum <= tag ||
+                !UnifiedRenameMap::isDasicsSaveReg(load->destRegIdx(0)) ||
+                load->threadNumber != lsqID || request->isSplit() ||
+                !req->hasPaddr() || req->getSize() != sizeof(RegVal) ||
+                req->isLocalAccess() || req->isUncacheable() ||
+                req->isStrictlyOrdered() ||
+                !cpu->system->isMemAddr(req->getPaddr()) ||
+                req->getVaddr() !=
+                    cpu->dasicsContextSlotAddr(lsqID, load->destRegIdx(0)) ||
+                !cpu->validDasicsRestore(lsqID, load->destRegIdx(0), tag,
+                                         req->getPaddr()))) {
+        return denied();
     }
-    const auto req = request->mainReq();
-    auto access_fault = [&]() -> Fault {
-        return std::make_shared<RiscvISA::AddressFault>(
-            req->getVaddr(), RiscvISA::ExceptionCode::LOAD_ACCESS);
-    };
-    if (tag) {
-        // pushRequest has completed translation and applied the ISA check.
-        // A LOAD carrying old-frame metadata may no longer use that frame.
-        if (!load->isDasicsLoad() || load->seqNum <= tag ||
-            !UnifiedRenameMap::isDasicsSaveReg(load->destRegIdx(0)) ||
-            load->threadNumber != lsqID || request->isSplit() ||
-            !req->hasPaddr() || req->getSize() != sizeof(RegVal) ||
-            req->isLocalAccess() || req->isUncacheable() ||
-            req->isStrictlyOrdered() ||
-            !cpu->system->isMemAddr(req->getPaddr()) ||
-            req->getVaddr() !=
-                cpu->dasicsContextSlotAddr(lsqID, load->destRegIdx(0)) ||
-            !cpu->validDasicsRestore(lsqID, load->destRegIdx(0), tag,
-                                     req->getPaddr())) {
-            return access_fault();
-        }
+    const bool check_backups = tag || cpu->hasPendingDasicsSaves(lsqID);
+    if (check_backups && request->hasStaleTranslation()) {
+        result.fault = std::make_shared<ReExec>();
+        return result;
     }
-    if (request->hasStaleTranslation()) {
-        return std::make_shared<ReExec>();
+    bool newer_write_completed = false;
+#else
+    constexpr bool check_backups = false;
+#endif
+    if (!ordinary && !check_backups) {
+        return result;
     }
 
-    SQEntry *source = nullptr;
-    InstSeqNum blocker = 0;
-    bool newer_write_completed = false;
-    for (auto it = storeQueue.begin();
-         it < storeQueue.end() && it < load->sqIt; ++it) {
+    // Scan older entries once, youngest first. A sent SAVE may still own
+    // the slot behind storeWBIt. Extending the search for such entries
+    // must never expand the ordinary forwarding window.
+    const auto head = storeQueue.begin();
+    const auto limit = check_backups ? head : std::max(head, storeWBIt);
+    auto it = std::min(load->sqIt, storeQueue.end());
+    while (it > limit) {
+        --it;
         if (!it->valid()) {
             continue;
         }
         const auto &store = it->instruction();
         assert(store->seqNum < load->seqNum);
-        if (it->completed()) {
-            // Same-line acknowledgments may arrive out of SQ order.
-            if (tag && store->seqNum > tag && it->hasRequest() &&
-                overlapsDasicsWord(it->request(), req->getPaddr())) {
-                newer_write_completed = true;
+#if USE_DASICS
+        if (check_backups) {
+            auto *write = it->request();
+            if (it->completed()) {
+                // Responses to overlapping writes may arrive out of order.
+                if (tag && store->seqNum > tag && write &&
+                    overlapsDasicsWord(write, req->getPaddr())) {
+                    newer_write_completed = true;
+                }
+                continue;
             }
+            if (tag && store->seqNum == tag) {
+                if (store->threadNumber != lsqID || !store->isDasicsSave() ||
+                    store->srcRegIdx(0) != load->destRegIdx(0) ||
+                    !it->holdsBackup()) {
+                    return denied();
+                }
+                // A retained SAVE can forward its captured word before
+                // ROB progress lets it populate normal write metadata.
+                if ((!it->retainedSave() && !it->size()) ||
+                    !validDasicsSaveWrite(*it)) {
+                    if (!result.blocker) {
+                        result.blocker = tag;
+                    }
+                } else if (write->req()->getPaddr() != req->getPaddr() ||
+                           write->getVaddr() != req->getVaddr()) {
+                    return denied();
+                } else if (newer_write_completed) {
+                    result.blocker = tag;
+                } else if (!result.blocker) {
+                    result.source = &*it;
+                    result.coverage = AddrRangeCoverage::FullAddrRangeCoverage;
+                    result.offset = 0;
+                }
+                break;
+            }
+
+            // Keep the youngest unresolved intervening writer. Still
+            // validate the tagged source if a blocker was found.
+            if (tag && store->seqNum > tag && !result.blocker &&
+                (!write || !write->isTranslationComplete() ||
+                 overlapsDasicsWord(write, req->getPaddr()))) {
+                result.blocker = store->seqNum;
+            } else if (!tag && it->holdsBackup() &&
+                       (!write || !write->isTranslationComplete() ||
+                        !write->req()->hasPaddr() ||
+                        overlapsDasicsWord(request,
+                                           write->req()->getPaddr()))) {
+                // An untagged read waits even if an ordinary candidate
+                // was found. It cannot use the private backup.
+                result.blocker = store->seqNum;
+                break;
+            }
+        }
+        // A late capture that did not acquire ownership must never become
+        // an ordinary forwarding source, even if it has a translated VA.
+        if (store->isDasicsSave() || result.blocker) {
             continue;
         }
-        auto *store_req = it->request();
-        if (tag && tag == store->seqNum) {
-            if (store->threadNumber != lsqID || !store->isDasicsSave() ||
-                store->srcRegIdx(0) != load->destRegIdx(0)) {
-                return access_fault();
-            }
-            if (!it->holdsBackup()) {
-                return access_fault();
-            }
-            // The capture may precede the original write translation. Do
-            // not read memory, or accept an unrelated physical translation.
-            if ((!it->retainedSave() && !it->size()) ||
-                !validDasicsSaveWrite(*it)) {
-                blocker = store->seqNum;
-            } else if (store_req->req()->getPaddr() != req->getPaddr() ||
-                       store_req->getVaddr() != req->getVaddr()) {
-                return access_fault();
-            } else {
-                source = &*it;
-            }
-        } else if (tag && store->seqNum > tag) {
-            // An intervening store may supply newer bytes at this address.
-            // Let it drain before choosing a source, including PA aliases.
-            if (!store_req || !store_req->isTranslationComplete() ||
-                overlapsDasicsWord(store_req, req->getPaddr())) {
-                blocker = store->seqNum;
-            }
-        } else if (it->holdsBackup() && !tag) {
-            // Ordinary accesses retain memory ordering, without exposing
-            // the private SQ forwarding path to an untagged load.
-            if (!store_req || !store_req->isTranslationComplete() ||
-                !store_req->req()->hasPaddr() ||
-                overlapsDasicsWord(request, store_req->req()->getPaddr())) {
-                blocker = store->seqNum;
-            }
+#endif
+        if (!ordinary || result.source || it < storeWBIt) {
+            continue;
+        }
+        const auto coverage = storeCoverage(req, *it);
+        if (coverage == AddrRangeCoverage::NoAddrRangeCoverage) {
+            continue;
+        }
+        result.source = &*it;
+        result.coverage = coverage;
+        if (coverage == AddrRangeCoverage::FullAddrRangeCoverage) {
+            result.offset = req->getVaddr() - store->effAddr;
+        }
+        if (!check_backups) {
+            break;
         }
     }
+    return result;
+}
 
-    if (source && newer_write_completed) {
-        blocker = tag;
-    }
-    if (blocker) {
-        // The load has not observed memory. Recheck the original SQ owner
-        // on replay and exclude this attempt from order-violation checks.
-        load->effAddrValid(false);
-        assert(blocker < load->seqNum);
-        backupWaiters.emplace(blocker, load);
-        DPRINTF(O3RegPressure, "backup-wait tid=%u load=%llu store=%llu\n",
-                lsqID, load->seqNum, blocker);
-        return NoFault;
-    }
-    if (!source) {
-        return std::nullopt;
-    }
-    const auto word = source->capturedDasicsWord();
-    DPRINTF(O3RegPressure,
-            "%s save-forward tid=%u save=%llu load=%llu sq=%d va=%#x "
-            "pa=%#x data=%#x retained=%u sent=%u\n",
-            UnifiedRenameMap::dasicsTraceBank(load->destRegIdx(0)), lsqID, tag,
-            load->seqNum, source->instruction()->sqIdx, req->getVaddr(),
-            req->getPaddr(), word, source->retainedSave(),
-            source->request()->isSent());
+void
+LSQUnit::forwardFromStore(LSQRequest *request, SQEntry &store, Addr offset)
+{
+    const auto &load = request->instruction();
+    const auto &req = request->mainReq();
+    const auto size = req->getSize();
+    [[maybe_unused]] const auto &source = store.instruction();
+    assert(store.valid() && source->seqNum < load->seqNum);
+    assert(!req->isHTMCmd());
+    assert(store.isAllZeros() || (offset <= SQEntry::DataSize &&
+                                  size <= SQEntry::DataSize - offset));
 
-    assert(!request->isAnyOutstandingRequest());
+#if USE_DASICS
+    if (source->isDasicsSave()) {
+        assert(store.holdsBackup() && store.hasCapturedData() &&
+               !store.isAllZeros() && !store.completed() && offset == 0 &&
+               size == sizeof(RegVal));
+        assert(load->isDasicsLoad() &&
+               load->dasicsRestoreSave() == source->seqNum);
+        assert(!request->isAnyOutstandingRequest());
+    }
+#endif
+
+    // Both ordinary stores and SAVE keep the payload in guest byte order.
+    // Copy it now: the SQ entry can disappear before the writeback event.
     if (!load->memData) {
-        load->memData = new uint8_t[sizeof(RegVal)];
+        load->memData = new uint8_t[size];
     }
-    const RegVal encoded = htole(word);
-    memcpy(load->memData, &encoded, sizeof(encoded));
-    PacketPtr pkt = Packet::createRead(req);
+    if (store.isAllZeros()) {
+        memset(load->memData, 0, size);
+    } else {
+        memcpy(load->memData, store.data() + offset, size);
+    }
+
+    const char *reason = "store_forward";
+#if USE_DASICS
+    if (store.holdsBackup()) {
+        reason = "dasics_save_forward";
+        if (TRACING_ON && debug::O3RegPressure) {
+            DPRINTF(O3RegPressure,
+                    "%s save-forward tid=%u save=%llu load=%llu sq=%d va=%#x "
+                    "pa=%#x data=%#x retained=%u sent=%u\n",
+                    UnifiedRenameMap::dasicsTraceBank(load->destRegIdx(0)),
+                    lsqID, source->seqNum, load->seqNum, source->sqIdx,
+                    req->getVaddr(), req->getPaddr(),
+                    store.capturedDasicsWord(), store.retainedSave(),
+                    store.request()->isSent());
+        }
+    } else
+#endif
+    {
+        DPRINTF(LSQUnit,
+                "Forwarding from store idx %i to load to "
+                "addr %#x\n",
+                source->sqIdx, req->getVaddr());
+    }
+
+    PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
     pkt->dataStatic(load->memData);
-    auto *wb = new WritebackEvent(load, pkt, this, "dasics_save_forward");
+    if (load->inHtmTransactionalState()) {
+        assert(!store.completed() && source->inHtmTransactionalState());
+        assert(load->getHtmTransactionUid() == source->getHtmTransactionUid());
+        pkt->setHtmTransactional(load->getHtmTransactionUid());
+        DPRINTF(HtmCpu,
+                "HTM LD (ST2LDF) "
+                "pc=0x%lx - vaddr=0x%lx - paddr=0x%lx - htmUid=%u\n",
+                load->pcState().instAddr(),
+                req->hasVaddr() ? req->getVaddr() : 0lu, pkt->getAddr(),
+                load->getHtmTransactionUid());
+    }
+
+    if (request->isAnyOutstandingRequest()) {
+        // A replay may forward after issuing part of an earlier read.
+        // Discard late packets and stop checking snoops for that request.
+        assert(request->_numOutstandingPackets > 0);
+        request->discard();
+        loadQueue[load->lqIdx].setRequest(nullptr);
+    }
+    auto *wb = new WritebackEvent(load, pkt, this, reason);
     cpu->schedule(wb, curTick());
     ++stats.forwLoads;
-    return NoFault;
 }
-#endif
 
 Fault
 LSQUnit::read(LSQRequest *request, ssize_t load_idx)
@@ -1979,9 +2106,20 @@ LSQUnit::read(LSQRequest *request, ssize_t load_idx)
             request->mainReq()->getPaddr(), request->isSplit() ? " split" :
             "");
 
+    const auto forwarding = findForwarding(request);
 #if USE_DASICS
-    if (auto handled = readPendingDasicsSave(request)) {
-        return *handled;
+    if (forwarding.fault != NoFault) {
+        return forwarding.fault;
+    }
+    if (forwarding.blocker) {
+        // No memory or reservation effects until the blocker is resolved.
+        // Retry the entire query on wakeup, including the identity check.
+        assert(forwarding.blocker < load_inst->seqNum);
+        load_inst->effAddrValid(false);
+        backupWaiters.emplace(forwarding.blocker, load_inst);
+        DPRINTF(O3RegPressure, "backup-wait tid=%u load=%llu store=%llu\n",
+                lsqID, load_inst->seqNum, forwarding.blocker);
+        return NoFault;
     }
 #endif
     if (request->mainReq()->isLLSC()) {
@@ -2010,197 +2148,32 @@ LSQUnit::read(LSQRequest *request, ssize_t load_idx)
         return NoFault;
     }
 
-    // Check the SQ for any previous stores that might lead to forwarding
-    auto store_it = load_inst->sqIt;
-    // Canceled holes can move writeback beyond an older load's saved SQ
-    // boundary. Such a load has no unissued older stores to search.
-    // End once we've reached the top of the LSQ
-    while (store_it > storeWBIt && !load_inst->isDataPrefetch()) {
-        // Move the index to one younger
-        store_it--;
-        if (!store_it->valid()) {
-            continue;
+    if (forwarding.coverage == AddrRangeCoverage::FullAddrRangeCoverage) {
+        forwardFromStore(request, *forwarding.source, forwarding.offset);
+        return NoFault;
+    }
+    if (forwarding.coverage == AddrRangeCoverage::PartialAddrRangeCoverage) {
+        const auto &store = *forwarding.source;
+        panic_if(store.completed(), "Completed store selected for replay");
+
+        // Keep the oldest stalled load for the ordinary SQ retry path.
+        if (!stalled || load_inst->seqNum <
+                            loadQueue[stallingLoadIdx].instruction()->seqNum) {
+            stalled = true;
+            stallingStoreIsn = store.instruction()->seqNum;
+            stallingLoadIdx = load_idx;
         }
-#if USE_DASICS
-        if (store_it->retainedSave() || store_it->holdsBackup()) {
-            continue;
-        }
-#endif
-        assert(store_it->instruction()->seqNum < load_inst->seqNum);
-        int store_size = store_it->size();
-
-        // Cache maintenance instructions go down via the store
-        // path but they carry no data and they shouldn't be
-        // considered for forwarding
-        if (store_size != 0 && !store_it->instruction()->strictlyOrdered() &&
-            !(store_it->request()->mainReq() &&
-              store_it->request()->mainReq()->isCacheMaintenance())) {
-            assert(store_it->instruction()->effAddrValid());
-
-            // Check if the store data is within the lower and upper bounds of
-            // addresses that the request needs.
-            auto req_s = request->mainReq()->getVaddr();
-            auto req_e = req_s + request->mainReq()->getSize();
-            auto st_s = store_it->instruction()->effAddr;
-            auto st_e = st_s + store_size;
-
-            bool store_has_lower_limit = req_s >= st_s;
-            bool store_has_upper_limit = req_e <= st_e;
-            bool lower_load_has_store_part = req_s < st_e;
-            bool upper_load_has_store_part = req_e > st_s;
-
-            auto coverage = AddrRangeCoverage::NoAddrRangeCoverage;
-
-            // If the store entry is not atomic (atomic does not have valid
-            // data), the store has all of the data needed, and
-            // the load is not LLSC, then
-            // we can forward data from the store to the load
-            if (!store_it->instruction()->isAtomic() &&
-                store_has_lower_limit && store_has_upper_limit &&
-                !request->mainReq()->isLLSC()) {
-
-                const auto& store_req = store_it->request()->mainReq();
-                coverage = store_req->isMasked() ?
-                    AddrRangeCoverage::PartialAddrRangeCoverage :
-                    AddrRangeCoverage::FullAddrRangeCoverage;
-            } else if (
-                // This is the partial store-load forwarding case where a store
-                // has only part of the load's data and the load isn't LLSC
-                (!request->mainReq()->isLLSC() &&
-                 ((store_has_lower_limit && lower_load_has_store_part) ||
-                  (store_has_upper_limit && upper_load_has_store_part) ||
-                  (lower_load_has_store_part && upper_load_has_store_part))) ||
-                // The load is LLSC, and the store has all or part of the
-                // load's data
-                (request->mainReq()->isLLSC() &&
-                 ((store_has_lower_limit || upper_load_has_store_part) &&
-                  (store_has_upper_limit || lower_load_has_store_part))) ||
-                // The store entry is atomic and has all or part of the load's
-                // data
-                (store_it->instruction()->isAtomic() &&
-                 ((store_has_lower_limit || upper_load_has_store_part) &&
-                  (store_has_upper_limit || lower_load_has_store_part)))) {
-
-                coverage = AddrRangeCoverage::PartialAddrRangeCoverage;
-            }
-
-            if (coverage == AddrRangeCoverage::FullAddrRangeCoverage) {
-                // Get shift amount for offset into the store's data.
-                int shift_amt = request->mainReq()->getVaddr() -
-                    store_it->instruction()->effAddr;
-
-                // Allocate memory if this is the first time a load is issued.
-                if (!load_inst->memData) {
-                    load_inst->memData =
-                        new uint8_t[request->mainReq()->getSize()];
-                }
-                if (store_it->isAllZeros())
-                    memset(load_inst->memData, 0,
-                            request->mainReq()->getSize());
-                else
-                    memcpy(load_inst->memData,
-                        store_it->data() + shift_amt,
-                        request->mainReq()->getSize());
-
-                DPRINTF(LSQUnit, "Forwarding from store idx %i to load to "
-                        "addr %#x\n", store_it._idx,
-                        request->mainReq()->getVaddr());
-
-                PacketPtr data_pkt = new Packet(request->mainReq(),
-                        MemCmd::ReadReq);
-                data_pkt->dataStatic(load_inst->memData);
-
-                // hardware transactional memory
-                // Store to load forwarding within a transaction
-                // This should be okay because the store will be sent to
-                // the memory subsystem and subsequently get added to the
-                // write set of the transaction. The write set has a stronger
-                // property than the read set, so the load doesn't necessarily
-                // have to be there.
-                assert(!request->mainReq()->isHTMCmd());
-                if (load_inst->inHtmTransactionalState()) {
-                    assert (!storeQueue[store_it._idx].completed());
-                    assert (
-                        storeQueue[store_it._idx].instruction()->
-                          inHtmTransactionalState());
-                    assert (
-                        load_inst->getHtmTransactionUid() ==
-                        storeQueue[store_it._idx].instruction()->
-                          getHtmTransactionUid());
-                    data_pkt->setHtmTransactional(
-                        load_inst->getHtmTransactionUid());
-                    DPRINTF(HtmCpu, "HTM LD (ST2LDF) "
-                      "pc=0x%lx - vaddr=0x%lx - "
-                      "paddr=0x%lx - htmUid=%u\n",
-                      load_inst->pcState().instAddr(),
-                      data_pkt->req->hasVaddr() ?
-                        data_pkt->req->getVaddr() : 0lu,
-                      data_pkt->getAddr(),
-                      load_inst->getHtmTransactionUid());
-                }
-
-                if (request->isAnyOutstandingRequest()) {
-                    assert(request->_numOutstandingPackets > 0);
-                    // There are memory requests packets in flight already.
-                    // This may happen if the store was not complete the
-                    // first time this load got executed. Signal the senderSate
-                    // that response packets should be discarded.
-                    request->discard();
-                    // Avoid checking snoops on this discarded request.
-                    load_entry.setRequest(nullptr);
-                }
-
-                WritebackEvent *wb = new WritebackEvent(load_inst, data_pkt,
-                                                        this, "store_forward");
-
-                // We'll say this has a 1 cycle load-store forwarding latency
-                // for now.
-                // @todo: Need to make this a parameter.
-                cpu->schedule(wb, curTick());
-
-                // Don't need to do anything special for split loads.
-                ++stats.forwLoads;
-
-                return NoFault;
-            } else if (
-                    coverage == AddrRangeCoverage::PartialAddrRangeCoverage) {
-                // If it's already been written back, then don't worry about
-                // stalling on it.
-                if (store_it->completed()) {
-                    panic("Should not check one of these");
-                    continue;
-                }
-
-                // Must stall load and force it to retry, so long as it's the
-                // oldest load that needs to do so.
-                if (!stalled ||
-                    (stalled &&
-                     load_inst->seqNum <
-                     loadQueue[stallingLoadIdx].instruction()->seqNum)) {
-                    stalled = true;
-                    stallingStoreIsn = store_it->instruction()->seqNum;
-                    stallingLoadIdx = load_idx;
-                }
-
-                // Tell IQ/mem dep unit that this instruction will need to be
-                // rescheduled eventually
-                iewStage->rescheduleMemInst(load_inst);
-                load_inst->clearIssued();
-                load_inst->effAddrValid(false);
-                ++stats.rescheduledLoads;
-
-                // Do not generate a writeback event as this instruction is not
-                // complete.
-                DPRINTF(LSQUnit, "Load-store forwarding mis-match. "
-                        "Store idx %i to load addr %#x\n",
-                        store_it._idx, request->mainReq()->getVaddr());
-
-                // Must discard the request.
-                request->discard();
-                load_entry.setRequest(nullptr);
-                return NoFault;
-            }
-        }
+        iewStage->rescheduleMemInst(load_inst);
+        load_inst->clearIssued();
+        load_inst->effAddrValid(false);
+        ++stats.rescheduledLoads;
+        DPRINTF(LSQUnit,
+                "Load-store forwarding mis-match. "
+                "Store idx %i to load addr %#x\n",
+                store.instruction()->sqIdx, request->mainReq()->getVaddr());
+        request->discard();
+        load_entry.setRequest(nullptr);
+        return NoFault;
     }
 
     // If there's no forwarding case, then go access memory

@@ -44,7 +44,6 @@
 
 #include <cstring>
 #include <map>
-#include <optional>
 
 #include "arch/generic/debugfaults.hh"
 #include "arch/generic/vec_reg.hh"
@@ -428,6 +427,26 @@ class LSQUnit
     void completeStore(typename StoreQueue::iterator store_idx,
                        const char *reason);
 
+    // The candidate is usable only if no fault or blocker was found.
+    // Never retain its pointer across replay, redirect or completion.
+    struct Forwarding
+    {
+        SQEntry *source = nullptr;
+        Addr offset = 0;
+        AddrRangeCoverage coverage = AddrRangeCoverage::NoAddrRangeCoverage;
+#if USE_DASICS
+        InstSeqNum blocker = 0;
+        Fault fault = NoFault;
+#endif
+    };
+
+    static AddrRangeCoverage storeCoverage(const RequestPtr &req,
+                                           SQEntry &store);
+    Forwarding findForwarding(LSQRequest *request);
+
+    /** Forward a fully covered read from an eligible, older SQ entry. */
+    void forwardFromStore(LSQRequest *request, SQEntry &store, Addr offset);
+
     /** Handles completing the send of a store to memory. */
     void storePostSend();
 
@@ -446,7 +465,6 @@ class LSQUnit
     // an unrelated request, and a squash drops the younger waiters.
     std::multimap<InstSeqNum, DynInstPtr> backupWaiters;
     void wakeBackupWaiters(InstSeqNum store_sn);
-    std::optional<Fault> readPendingDasicsSave(LSQRequest *request);
 #endif
 
   public:
