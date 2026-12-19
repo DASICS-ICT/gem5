@@ -38,6 +38,12 @@
     .equ CLR_F_FT0,  0x0010600B
     .equ CLR_F_FT6,  0x0400600B
     .equ CLR_F_ALL,  0x07F0600B
+    /* RD selects the argument form. Each KEEP bit preserves visibility. */
+    .equ CLR_G_A,    0x0000210B
+    .equ CLR_F_A,    0x0000610B
+    .equ CLR_G_RESERVED_RD, 0x0000208B
+    .equ CLR_F_BAD_RS1,     0x0000E10B
+    .equ CLR_G_BAD_IMM,     0x1000210B
     .equ CALLER_FS3, -1
     .equ CALLER_FS11, 0x8000000000000000
     .equ CONTROL_FS2, 0x6b3
@@ -506,6 +512,62 @@ clear_t6_call:
     CALL_WITH_UNWRITTEN_T6 0x431, 0
 clear_protect_t6_call:
     CALL_WITH_UNWRITTEN_T6 0x632, 1
+
+clear_arguments:
+    li      a0, 0x130
+    li      a7, 0x137
+    mv      a1, a0
+    mv      t0, a0
+    mv      t6, a7
+    .irp r,ft0,ft7,ft8,ft11,fa0,fa1,fa7
+    fmv.d.x \r, a7
+    .endr
+    .word   CLR_G_A | (0x81 << 20)  /* Keep a0 and a7. */
+    .word   CLR_F_A | (0x02 << 20)  /* Keep fa1 only. */
+    bnez    t0, .Lclr_fail
+    bnez    t6, .Lclr_fail
+    bnez    a1, .Lclr_fail
+    .irp r,ft0,ft7,ft8,ft11,fa0,fa7
+    fmv.x.d t0, \r
+    bnez    t0, .Lclr_fail
+    .endr
+    li      t0, 0x130
+    bne     a0, t0, .Lclr_fail
+    li      t0, 0x137
+    bne     a7, t0, .Lclr_fail
+    fmv.x.d t1, fa1
+    bne     t1, t0, .Lclr_fail
+
+    /* KEEP cannot reveal a hidden value. Temporaries still clear. */
+    fmv.d.x ft11, t0
+    .word   CLR_F_A | (0xFF << 20)
+    .word   CLR_G_A | (0xFF << 20)
+    bnez    t0, .Lclr_fail
+    bnez    a1, .Lclr_fail
+    fmv.x.d t0, ft11
+    bnez    t0, .Lclr_fail
+    fmv.x.d t0, fa0
+    bnez    t0, .Lclr_fail
+    fmv.x.d t0, fa1
+    beqz    a7, .Lclr_fail
+    bne     t0, a7, .Lclr_fail
+
+    /* A zero KEEP mask clears even the argument registers. */
+    .word   CLR_G_A
+    .word   CLR_F_A
+    .word   LEAVE
+    bnez    a0, .Lclr_fail
+    bnez    a7, .Lclr_fail
+    fmv.x.d t0, fa1
+    bnez    t0, .Lclr_fail
+    j       csr_masks_break
+
+clr_reserved_rd:
+    .word   CLR_G_RESERVED_RD
+clr_bad_rs1:
+    .word   CLR_F_BAD_RS1
+clr_bad_imm:
+    .word   CLR_G_BAD_IMM
     .endif
     .balign 8
 \name\()_end:
@@ -562,6 +624,10 @@ clr_untrusted_g:
     .word   CLR_G_ALL
 clr_untrusted_f:
     .word   CLR_F_ALL
+clr_untrusted_g_a:
+    .word   CLR_G_A
+clr_untrusted_f_a:
+    .word   CLR_F_A
 
     /* Outside both trusted ranges, B reports t6 without writing it. */
     .balign 8
@@ -820,6 +886,18 @@ cases:
     .dword clear_t6_call_failure, 0
     .dword clear_protect_t6_call, BOOT_PRIV, BREAKPOINT, csr_masks_break
     .dword clear_protect_t6_call_failure, 0
+    .dword clear_arguments, BOOT_PRIV | (MSTATUS_FS >> 11), BREAKPOINT
+    .dword csr_masks_break, clr_arguments_failure, 0
+    .dword clr_untrusted_g_a, BOOT_PRIV, ILLEGAL, clr_untrusted_g_a
+    .dword clr_untrusted_failure, CLR_G_A
+    .dword clr_untrusted_f_a, BOOT_PRIV, ILLEGAL, clr_untrusted_f_a
+    .dword clr_untrusted_failure, CLR_F_A
+    .dword clr_reserved_rd, BOOT_PRIV, ILLEGAL, clr_reserved_rd
+    .dword clr_encoding_failure, CLR_G_RESERVED_RD
+    .dword clr_bad_rs1, BOOT_PRIV, ILLEGAL, clr_bad_rs1
+    .dword clr_encoding_failure, CLR_F_BAD_RS1
+    .dword clr_bad_imm, BOOT_PRIV, ILLEGAL, clr_bad_imm
+    .dword clr_encoding_failure, CLR_G_BAD_IMM
 cases_end:
 setup_failure:       .asciz "PROREG.G.I: setup failed\n"
 trusted_u_failure:   .asciz "PROREG.G.I: trusted U failed\n"
@@ -845,6 +923,8 @@ csr_fs_off_failure: .asciz "PROREG.F.C: FP slot lifetime with FS off failed\n"
 csr_untrusted_failure: .asciz "PROREG.C: untrusted denial failed\n"
 csr_occupied_failure: .asciz "PROREG.C: occupied zero-mask denial failed\n"
 clr_view_failure:    .asciz "CLR: incorrect register view\n"
+clr_arguments_failure: .asciz "CLR.A: incorrect argument or temporary view\n"
+clr_encoding_failure: .asciz "CLR: reserved encoding accepted\n"
 clr_rollback_failure: .asciz "CLR: incorrect mapping or saved view after rollback\n"
 clr_untrusted_failure: .asciz "CLR: untrusted denial failed\n"
 clear_t6_call_failure: .asciz "CLR: unwritten t6 changed across call\n"

@@ -1,7 +1,8 @@
 # DASICS 标量寄存器保护 ISA 与微架构
 
-> **适用范围**　RV64、`USE_DASICS`、gem5 RISC-V O3。当前模型在 `6ef8a0a9ff`
-> 基础上扩展了单目的标量计算与 Load 的借号范围。原版实验归档为 `fb7003c29c`。
+> **适用范围**　RV64、`USE_DASICS`、gem5 RISC-V O3。当前模型支持按参数授权掩码清零
+> 易失标量寄存器，也保留按掩码选择临时寄存器的清零指令。单目的标量计算与 Load 的借号范围
+> 在 `6ef8a0a9ff` 基础上扩展。原版实验归档为 `fb7003c29c`。
 > 本文描述当前模型的行为，并给出面向香山南湖 V5 的设计建议。尚无该方案的 RTL 实现或综合结果。
 
 可信函数 A 通过调用门进入不可信函数 B。A 需要隐藏一组旧值，并在 B 返回后恢复它们。
@@ -38,7 +39,8 @@
 |---|---|---|---|
 | 隐藏且恢复调用者的值 | `PROREG` | 64 位原始全零 | 恢复保护前的来源和可见性 |
 | 清除不需恢复的临时值 | `CLR` | 64 位原始全零 | CLR 自身不产生恢复槽 |
-| 传入授权参数或保留返回值 | 排除在保护与清零集合之外 | 正常取值 | 按调用约定使用 |
+| 传入授权参数 | 排除在 PROREG 集合之外，在 `CLR.*.A` 中设置对应 KEEP 位 | 保持当前值和可见性 | 不依赖原参数仍被保留 |
+| 只用于返回的寄存器 | 入域前清零，不纳入 PROREG 恢复集合 | 初次写入前读零 | 保留 B 写入的结果，按接口检查 |
 | 硬件门未覆盖的状态 | 可信软件显式处理 | 取决于门代码 | 由门代码恢复 |
 
 - 隐藏效果持续到产生新映射的写入或恢复操作。一次读取不会解除隐藏。
@@ -77,16 +79,19 @@
 | `DASICSCALL.J` | 0 | 23 位带符号 PC 相对位移，见下文 | 直接调用，写 `ra` 和 ReturnPC |
 | `DASICSCALL.JR` | 1 | I 型，`rd`、`rs1`、有符号 `imm12` | 间接调用，写 `rd` 和 ReturnPC |
 | `CLR.G.I` | 2 | `rd=rs1=0`，`imm12[11:7]=0` | 逻辑清零选中的 `t0–t6` |
+| `CLR.G.A` | 2 | `rd=2`，`rs1=0`，`inst[31:28]=0` | 清零 `t0–t6` 和 KEEP 未保留的 `a0–a7` |
 | `PROREG.G.I` | 3 | `rd=rs1=0`，12 位无符号掩码 | 保护选中的 `s0–s11` |
 | `PROREG.G.C` | 3 | `0x0000308B` | 读取共享掩码 CSR 的整数部分 |
 | `PROREG.F.I` | 4 | `rd=rs1=0`，12 位无符号掩码 | 保护选中的 `fs0–fs11` |
 | `PROREG.F.C` | 4 | `0x0000408B` | 读取共享掩码 CSR 的浮点部分 |
 | `LEAVE` | 5 | `0x0000500B` | 恢复两类有效槽，并回到默认借号策略 |
 | `CLR.F.I` | 6 | `rd=rs1=0`，`imm12[11:7]=0` | 逻辑清零选中的 `ft0–ft6` |
+| `CLR.F.A` | 6 | `rd=2`，`rs1=0`，`inst[31:28]=0` | 清零 `ft0–ft11` 和 KEEP 未保留的 `fa0–fa7` |
 | `regloan.cfg G,F` | 7 | `rd=rs1=0`，`inst[31:28]=0` | 分别配置整数与浮点借号策略 |
 
-保护和清零指令不产生常规 `rd` 数据写。`.C` 的 `rd=1` 是编码选择符，不写 `ra`。
-保留字段不符合上表的编码不构成合法指令。内部 `SAVE`、`LOAD` 无软件可用的指令编码。
+保护和清零指令的 `rd` 是模式选择符。`PROREG.*.C` 的 `rd=1` 不写 `ra`，
+`CLR.*.A` 的 `rd=2` 不读写 `sp`。CLR 仅接受 `rd=0` 和 `rd=2`，其余值（含预留的
+`rd=1`）及不符合上表的保留字段均触发非法指令异常。内部 `SAVE`、`LOAD` 无软件可用的指令编码。
 
 **调用目标和返回地址。** 两种调用均将 `PC+4` 写入 ReturnPC，链接寄存器也得到
 `PC+4`，写 `x0` 遵循 RISC-V 的丢弃语义。直接形式的 `rd` 位参与位移编码。
@@ -106,7 +111,10 @@ DASICSCALL.JR  target = (X[rs1] + sext(inst[31:20])) & ~1
 [bitfields.isa](../src/arch/riscv/isa/bitfields.isa) 和
 [formats/dasics.isa](../src/arch/riscv/isa/formats/dasics.isa)。
 
-### 2.2 两种掩码
+### 2.2 选择掩码与参数保留掩码
+
+`PROREG.*.I`、`PROREG.*.C` 和 `CLR.*.I` 的置位表示选中对应寄存器。
+`CLR.*.A` 的无符号 `KEEP = inst[27:20]` 则按位授权保留输入参数。
 
 | 操作数 | 位号 i | 整数映射 | 浮点映射 |
 |---|---|---|---|
@@ -114,6 +122,7 @@ DASICSCALL.JR  target = (X[rs1] + sext(inst[31:20])) & ~1
 | `PROREG.*.I` | 2–11 | x(16+i)，即 x18–x27 | f(16+i)，即 f18–f27 |
 | `CLR.*.I` | 0–2 | x5–x7 | f0–f2 |
 | `CLR.*.I` | 3–6 | x28–x31 | f3–f6 |
+| `CLR.*.A` | KEEP 位 0–7 | 保留 x(10+i)，即 ai | 保留 f(10+i)，即 fai |
 | `PROREG.G.C` | CSR 位 1–31 | xi | 不选择 |
 | `PROREG.F.C` | CSR 位 32–63 | 不选择 | f(i−32) |
 
@@ -121,7 +130,19 @@ DASICSCALL.JR  target = (X[rs1] + sext(inst[31:20])) & ~1
 例如，仅保护 s0 时，立即数掩码为 `0x001`，CSR 掩码为 `1 << 8`。
 同时保护 s0 与 fs0 可以把 `0x0000010000000100` 写入共享掩码，再分别执行两条 `.C`。
 浮点寄存器 f0 可写，对应位 32。整数 x0 无恢复槽，位 0 不可写。
-当前 `CLR.F.I` 不覆盖 ft7–ft11。
+
+**清零集合。** `.A` 无条件清零本类的所有临时寄存器。KEEP 位为 0 时清零对应参数，
+为 1 时不改该参数的映射或可见性，已隐藏的值不会重新显露。两类各自生成 32 位清零掩码，
+其中位 n 对应本类架构寄存器 n。取反后只保留低 8 位，再移至参数寄存器的位置。
+
+| 操作 | 固定清零集合 | 最终清零掩码 |
+|---|---|---|
+| `CLR.G.A` | x5–x7、x28–x31 | `0xF00000E0` 与 `((~KEEP & 0xFF) << 10)` 按位或 |
+| `CLR.F.A` | f0–f7、f28–f31 | `0xF00000FF` 与 `((~KEEP & 0xFF) << 10)` 按位或 |
+
+`CLR.*.I 0` 不清零任何寄存器，`CLR.F.I 0x7F` 仍只清零 ft0–ft6。
+`CLR.*.A 0` 清零该类全部临时和参数寄存器（整数 15 个，浮点 20 个）。
+`CLR.*.A 0xFF` 仍清零全部临时寄存器。两种 CLR 均不改变 s/fs、ra、sp、gp、tp 或 fcsr。
 
 ### 2.3 与寄存器保护直接相关的 CSR
 
@@ -132,7 +153,8 @@ DASICSCALL.JR  target = (X[rs1] + sext(inst[31:20])) & ~1
 | `DASICS_PROREG_MASK` | `0x8B5` | 两类共用一个 64 位选择掩码，位 0 屏蔽 |
 | `satp` | `0x180` | RISC-V 标准地址翻译与保护寄存器。操作系统按[地址空间约定](#frame-contract)保持其值不变 |
 
-`.C` 在 Rename 读取掩码。较老的 CSR 写入必须先可见，当前模型使用 CSR 序列化与
+`PROREG.*.C` 在 Rename 读取掩码。两种 CLR 均不读写 `DASICS_PROREG_MASK`。
+较老的 CSR 写入必须先可见，当前模型使用 CSR 序列化与
 冲刷机制保证这一点。更新掩码不追溯改变已有保护槽。控制指令本身只处理映射元数据，
 浮点保护和恢复的 FS=Off 用例见 [PROREG 定向测试](../tests/test-progs/dasics/riscv-dasics-proreg/src/riscv-dasics-proreg.S)。
 普通浮点运算仍受原 ISA 的浮点状态约束。
@@ -163,8 +185,10 @@ CSR 定义见 [regs/misc.hh](../src/arch/riscv/regs/misc.hh)。
 
 ### 2.5 编码示例
 
-以下各行是独立的 GNU 汇编编码示例，其中的多条整数 PROREG 不能在同一保护代连续执行。立即数形式的编码为
-`(mask << 20) | (funct3 << 12) | 0x0B`。
+以下各行是独立的 GNU 汇编编码示例，其中的多条整数 PROREG 不能在同一保护代连续执行。
+`.I` 的编码为 `(mask << 20) | (funct3 << 12) | 0x0B`。
+`CLR.G.A` 和 `CLR.F.A` 分别将 `KEEP << 20` 与基字 `0x0000210B`、`0x0000610B`
+按位或，固定字段匹配掩码均为 `0xF00FFFFF`。
 
 ```asm
 .word 0xfff0300b    /* PROREG.G.I 0xfff: s0-s11 */
@@ -172,6 +196,9 @@ CSR 定义见 [regs/misc.hh](../src/arch/riscv/regs/misc.hh)。
 .word 0x0050300b    /* PROREG.G.I 0x005: s0 and s2 */
 .word 0x07f0200b    /* CLR.G.I 0x7f: t0-t6 */
 .word 0x07f0600b    /* CLR.F.I 0x7f: ft0-ft6 */
+.word 0x0810210b    /* CLR.G.A 0x81: keep a0 and a7 */
+.word 0x0030610b    /* CLR.F.A 0x03: keep fa0 and fa1 */
+.word 0x0000610b    /* CLR.F.A 0x00: clear all ft and fa */
 .word 0x0f00700b    /* regloan.cfg 0, off */
 .word 0x0000500b    /* LEAVE */
 ```
@@ -237,9 +264,17 @@ s0 在 +56，s1 在 +64，s2 在 +136，fs0 在 +320。槽位按原寄存器的�
 | 可信返回 | 返回门先从 CSR 重取可信帧基址，不能先依赖 B 留下的 sp、gp、tp 访存。撤销 B 的数据授权，执行 LEAVE，恢复软件保存的状态并保留约定返回值。 |
 | A 继续 | 普通来源可以直接使用。若旧值仍在备份槽，首次真正读取时由硬件恢复。 |
 
-示例门通过软件清除全部 ft 与未授权参数。另一些 SPEC 实验门采用两条 PROREG、两条 CLR 和
-一条 LEAVE 处理指定集合。引用性能时应指明实际门代码和保护集合。即使寄存器保护
-完全命中物理映射，可信调用仍会执行权限配置、控制转移和软件负责的访存。
+示例门通过软件清除全部 ft 与未授权参数。若改用 `.A` 并保持上表的传参约定，
+可在两条全掩码 `PROREG.*.I` 后执行 `CLR.G.A 0x07`（`0x0070210B`）和
+`CLR.F.A 0x01`（`0x0010610B`）。两条指令合计清零 31 个易失数据寄存器，
+保留 a0–a2 和 fa0。另有 24 个 s/fs 由 PROREG 隐藏，ra、sp、gp、tp 和 fcsr 由调用门管理。
+
+可信门按实际 ABI 位置设置掩码，包括隐式参数和不连续的位置，不依赖 B 的实际读写行为。
+只返回整数而无输入时，入域前也要清零 a0。B 写入 a0 后，`LEAVE` 不会恢复未受 PROREG
+保护的旧 a0。若调用目标暂存在 t 或未授权的 a 中，应在清零前将其移到安全位置，
+或在清零后直接构造到 ra，再通过 `DASICSCALL.JR ra, ra, 0` 调用。
+清零之后的门代码也必须避免将未授权值重新写入 B 可见的寄存器。
+已有门不会因译码器支持 `.A` 而自动改变。比较性能时应核对实际指令和保护集合。
 
 <a id="mapping"></a>
 
@@ -287,10 +322,12 @@ PROREG，LEAVE 后必须恢复原来的逻辑零。若 A 的上一次备份尚�
 
 1. **权限与冲突检查。** `Rename::handleDasicsRename` 先验证可信权限，再解析请求。
    同池冲突在修改任何槽之前检查。异常挂在对应动态指令上，交给提交阶段精确处理。
-2. **建立保护。** `applyRegRequest` 对每个选中寄存器保存原映射和可见性，
-   然后隐藏源。CLR 只隐藏，不另建恢复槽。两者不为清零分配新物理号。
+2. **建立保护。** 对 PROREG，`applyRegRequest` 保存选中寄存器的原映射和可见性，
+   然后隐藏源。两种 CLR 均复用 Clear 请求，只记录可见性变化，跳过已隐藏的寄存器，
+   不建立恢复槽，也不改变已有恢复来源。两者不为清零分配新物理号。
 3. **读取。** `lookupSource` 把隐藏源绑定到模型的无效物理号标记，标量取操作数时得到原始全零。
-   此时不读取旧物理寄存器的数据，也无需专用浮点零寄存器。
+   此时不读取旧物理寄存器的数据，也无需专用浮点零寄存器。若原映射为尚未读回的可信帧槽，
+   隐藏状态下的读取不触发恢复 LOAD。KEEP 保留可读帧槽时，首次读取仍按原路径恢复。
 4. **写入。** 普通指令先重命名源，再分配目的号。若 B 的第一条操作是
    `addi s0,s0,1`，旧源读零，结果为 1。后续指令依赖新目的号，仍需等数据就绪。
 5. **保留旧号。** 若 A 的旧值仍在物理寄存器中，PROREG 的退休反馈将对应源标为
@@ -599,6 +636,7 @@ TLB 未命中、翻译等待和缓存端口反压不触发终止异常。已由 
 
 [完整 v5_full 上的基础保护对照](../tests/test-progs/dasics/riscv-dasics-reg-protection/experiments/2026-12-06-v5-full-protection.md)
 在这些负载中没有任何 SAVE/LOAD 注入，可单独观察映射保护的价值。
+下表沿用当时的调用门和测量区间，未使用 `CLR.*.A`。
 
 | 负载与计时范围 | 相对软件门每次少用的周期 | 调用窗口降幅 |
 |---|---:|---:|
@@ -705,6 +743,35 @@ P12，第 525 拍获得许可，第 562 拍发射。原加法在第 570 拍分�
 `checks/production.csv` 与 `xk/checks/loans/summary.csv` 分别给出生产版和
 测量版的定向检查结果。这些本机文件由 Git 忽略。
 
+### 8.5 推测路径上的 SAVE 接管与冲刷保留（问题三十六）
+
+**2026 年 12 月 17 日决定保留现有机制。** SQ 锁存旧值且 Rename 确认接管后，即可解除
+对应借用者的 SAVE 等待，不额外要求较老分支全部解决。若 SAVE 与借用者随后一起被冲刷，
+已接管的备份继续承担恢复责任，借出的物理号可在冲刷清理后归还，无须等待写应答。
+未应答的写仍占用原槽。写入授权、转发和终止失败规则沿用第 5、7 节。
+
+**取舍。** 等待分支解决会推迟借用者发射，也不能覆盖访存顺序违例等非分支冲刷。
+保留的 SAVE 须通过翻译和权限检查，等 ROB 头越过原 SAVE 或 ROB 为空，再按 SQ 顺序和
+端口条件发写。写入可与冲刷恢复及后续正确路径执行重叠。剩余写入延迟是否引起停顿，
+取决于后续是否需要等待该写或其占用的资源。
+
+**已有证据。** 复查 12 月 15 日 LFST 实验 A 组的历史轨迹。该组使用单 hart SE、
+完整 `v5_full`、2 GHz、整数立即借号。2,804 笔成功接管中，73 笔在 42 次冲刷后保留。
+以冲刷边界后首条最终退休的客体指令进入 Rename 为参照，12 笔在此前完成，1 笔同拍完成，
+56 笔在此后完成，另 4 笔的采集窗口缺少完成记录。以 `mainSort(program)` 同一次冲刷为例，
+令 SQ 保留备份的时刻为 T。SAVE 141634651 和 141634655 分别在 T+3 和 T+21 完成，
+恢复路径首条最终退休的指令在 T+5 进入 Rename、T+10 退休。
+
+复核时在寄存器保护测试目录的 `build/runs/20261215-save-lfst-real-01/` 下，从
+`primary/results/reservations.csv` 选取 `version=A`、`outcome=kept` 的记录。按负载和
+SAVE 序号关联 `primary/A/<workload>/m5out/events.gz` 中的 `save-retain`、`save-send`
+和 `save-complete`，在同目录 `path.csv` 中取序号大于 `squash_boundary` 的首条非前缀
+客体指令的 `rename` 时刻。每拍 500 tick，原始文件由 Git 忽略。
+
+这些观测说明写应答可以晚于正确路径恢复，尚未测量推迟接管的净收益。第 8.4 节的放行
+对照只改变 IQ 许可时机。若后续真实负载显示冲刷保留的 SAVE 持续造成可归因的 SQ 阻塞、
+同槽等待或额外恢复开销，或出现能同时简化分支和非分支冲刷处理的方案，再重评接管时机。
+
 <a id="rtl"></a>
 
 ## 9. 映射到香山南湖 V5
@@ -804,6 +871,7 @@ P50，保护 s0 后 B 覆盖 s0，并不足以证明 P50 可以出借。还需�
 | 核查问题 | 建议阅读顺序 |
 |---|---|
 | 指令格式、权限、重复保护 | [译码](../src/arch/riscv/isa/decoder.isa) → [指令生成](../src/arch/riscv/isa/formats/dasics.isa) → [权限](../src/arch/riscv/Dasics.cc) → [PROREG 测试](../tests/test-progs/dasics/riscv-dasics-proreg/src/riscv-dasics-proreg.S) |
+| CLR 的选择与保留语义 | [掩码](#isa) → [Rename](../src/cpu/o3/rename.cc) → [U/S 测试中的 `clear_temporaries` 和 `clear_arguments`](../tests/test-progs/dasics/riscv-dasics-proreg/src/riscv-dasics-proreg.S) |
 | 两池策略、错误路径和默认值 | [静态指令接口](../src/cpu/static_inst.hh) → [O3 参数](../src/cpu/o3/BaseO3CPU.py) → [配置回归](../tests/test-progs/dasics/riscv-dasics-reg-protection/regloan_cfg/run.py) |
 | 映射、状态导出、前缀顺序 | [Rename](../src/cpu/o3/rename.cc) → [CPU](../src/cpu/o3/cpu.cc) → [Commit](../src/cpu/o3/commit.cc) |
 | 借用者、就绪与重放 | [IQ 首次入队](../src/cpu/o3/inst_queue.cc) → [访存依赖](../src/cpu/o3/mem_dep_unit.cc) → [计算](../tests/test-progs/dasics/riscv-dasics-save-prefix/regressions/alloc_compute/run.sh) · [标量读与重试](../tests/test-progs/dasics/riscv-dasics-save-prefix/regressions/alloc_load/run.sh) · [重定向和故障](../tests/test-progs/dasics/riscv-dasics-save-prefix/regressions/alloc_redirect/run.sh) |

@@ -230,7 +230,7 @@ def format DasicsProreg(reg_class, mask_source, *opt_flags) {{
                    DasicsProregMethods.subst(iop))
 }};
 
-def template DasicsClrIDeclare {{
+def template DasicsClrDeclare {{
     class %(class_name)s : public %(base_class)s
     {
       private:
@@ -256,34 +256,71 @@ def template DasicsUnsignedImmDecode {{
     return new %(class_name)s(machInst);
 }};
 
-def template DasicsClrIDisassembly {{
+def template DasicsClrADecode {{
+    // RD=2 was matched by the outer decode. Only KEEP[7:0] may vary.
+    if (RS1 != 0 || bits(IMM12, 11, 8) != 0) {
+        return new Unknown(machInst);
+    }
+    return new %(class_name)s(machInst);
+}};
+
+def template DasicsClrARequest {{
+    std::optional<StaticInst::RegProtectionRequest>
+    %(class_name)s::regProtectionRequest(ExecContext *) const
+    {
+        // A set KEEP bit leaves the current visibility unchanged. Limit
+        // the complement to the eight ABI arguments before shifting it.
+        const uint32_t clearArgs = ~uint32_t(imm) & 0xffu;
+        const uint32_t mask = %(temporaries)s |
+                              (clearArgs << %(arg_base)s.index());
+        return RegProtectionRequest{
+            RegProtectionAction::Clear, %(reg_class)s, mask};
+    }
+}};
+
+def template DasicsClrDisassembly {{
     std::string
     %(class_name)s::generateDisassembly(
             Addr pc, const loader::SymbolTable *symtab) const
     {
-        return csprintf("%s 0x%03x", mnemonic, imm);
+        return csprintf("%(display_format)s", mnemonic, imm);
     }
 }};
 
-def format DasicsClrI(reg_class, *opt_flags) {{
+def format DasicsClr(reg_class, mode, *opt_flags) {{
     iop = InstObjParams(name.replace("_", "."), Name, "ImmOp<uint16_t>",
         {"imm_code": "imm = IMM12;"}, opt_flags)
     iop.reg_class = reg_class
-    iop.imm_bits = 7
-    iop.action = "Clear"
-    iop.split_bit = 3
-    # t3 starts at x28, whereas ft3 immediately follows ft2.
-    iop.low_base, iop.high_base = {
-        "IntRegClass": ("int_reg::T0", "int_reg::T3"),
-        "FloatRegClass": ("float_reg::Ft0", "float_reg::Ft3"),
-    }[reg_class]
-    header_output = DasicsClrIDeclare.subst(iop)
+    if mode == "Immediate":
+        iop.imm_bits = 7
+        iop.action = "Clear"
+        iop.split_bit = 3
+        # t3 starts at x28, whereas ft3 immediately follows ft2.
+        iop.low_base, iop.high_base = {
+            "IntRegClass": ("int_reg::T0", "int_reg::T3"),
+            "FloatRegClass": ("float_reg::Ft0", "float_reg::Ft3"),
+        }[reg_class]
+        iop.display_format = "%s 0x%03x"
+        decode = DasicsUnsignedImmDecode
+        request = DasicsImmediateRegRequest
+    elif mode == "Arguments":
+        # t0-t6 occupy x5-x7/x28-x31, ft0-ft11 occupy f0-f7/f28-f31.
+        iop.temporaries, iop.arg_base = {
+            "IntRegClass": ("0xf00000e0u", "int_reg::A0"),
+            "FloatRegClass": ("0xf00000ffu", "float_reg::Fa0"),
+        }[reg_class]
+        iop.display_format = "%s 0x%02x"
+        decode = DasicsClrADecode
+        request = DasicsClrARequest
+    else:
+        raise ValueError(f"Unknown CLR mode: {mode}")
+    header_output = DasicsClrDeclare.subst(iop)
     decoder_output = ImmConstructor.subst(iop)
-    decode_block = DasicsUnsignedImmDecode.subst(iop)
+    decode_block = decode.subst(iop)
     exec_output = (DasicsTrustedRenameAccess.subst(iop) +
-                   DasicsImmediateRegRequest.subst(iop) +
+                   request.subst(iop) +
                    DasicsRegProtectionExecute.subst(iop) +
-                   DasicsClrIDisassembly.subst(iop))
+                   DasicsClrDisassembly.subst(iop))
 }};
 
 def template DasicsRegLoanCfgDeclare {{

@@ -236,7 +236,7 @@ start_case:
     CALL_JR jr_zero_source, 1, 0, 0
     .balign 8
 unknown_probe:
-    .word 0x0000700B
+    .word 0x1000700B               /* REGLOAN.CFG with reserved bit 28 set. */
 unknown_link:
     li      s8, 1
 unknown_break:

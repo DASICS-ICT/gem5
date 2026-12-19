@@ -1342,8 +1342,8 @@ decode QUADRANT default Unknown::unknown() {
             // RVTYPE comes from the PC state: 0 selects RV32, 1 selects RV64.
             0x1: decode FUNCT3 {
                 // FUNCT3 (inst[14:12]) selects the DASICS operation:
-                // 0: DASICSCALL.J, 1: DASICSCALL.JR, 2: CLR.G.I,
-                // 3: PROREG.G, 4: PROREG.F, 5: LEAVE, 6: CLR.F.I,
+                // 0: DASICSCALL.J, 1: DASICSCALL.JR, 2: CLR.G,
+                // 3: PROREG.G, 4: PROREG.F, 5: LEAVE, 6: CLR.F,
                 // 7: REGLOAN.CFG.
                 0x0: DasicsCallJ::dasicscall_j({{
                     ra = rvSext(PC + 4);
@@ -1355,9 +1355,16 @@ decode QUADRANT default Unknown::unknown() {
                     NPC = rvSext((Rs1 + imm) & ~0x1);
                 }}, IsIndirectControl, IsUncondControl, IsNonSpeculative,
                     IsSerializeAfter);
-                // IMM12 bit i selects ti, for i = 0 through 6.
-                0x2: DasicsClrI::clr_g_i(
-                    IntRegClass, IsRenamePermissionRequired, No_OpClass);
+                // CLR uses RD as a selector, never as a destination.
+                // 0 selects temporaries, 2 retains argument registers.
+                0x2: decode RD {
+                    0x0: DasicsClr::clr_g_i(
+                        IntRegClass, Immediate,
+                        IsRenamePermissionRequired, No_OpClass);
+                    0x2: DasicsClr::clr_g_a(
+                        IntRegClass, Arguments,
+                        IsRenamePermissionRequired, No_OpClass);
+                }
                 0x3: decode RD {
                     // PROREG.G uses RD (inst[11:7]) as its mask selector:
                     // 0 = immediate mask, 1 = mask CSR.
@@ -1397,9 +1404,14 @@ decode QUADRANT default Unknown::unknown() {
                         // O3 Rename restores the saved GPR and FPR mappings.
                     }}, IsRenamePermissionRequired, No_OpClass);
                 }
-                // IMM12 bit i selects fti, for i = 0 through 6.
-                0x6: DasicsClrI::clr_f_i(
-                    FloatRegClass, IsRenamePermissionRequired, No_OpClass);
+                0x6: decode RD {
+                    0x0: DasicsClr::clr_f_i(
+                        FloatRegClass, Immediate,
+                        IsRenamePermissionRequired, No_OpClass);
+                    0x2: DasicsClr::clr_f_a(
+                        FloatRegClass, Arguments,
+                        IsRenamePermissionRequired, No_OpClass);
+                }
                 // Bits [23:20] select the integer policy, [27:24] floating.
                 0x7: DasicsRegLoanCfg::regloan_cfg(
                     IsRenamePermissionRequired, No_OpClass);
