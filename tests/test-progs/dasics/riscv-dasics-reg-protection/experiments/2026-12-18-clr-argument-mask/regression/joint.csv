@@ -1,0 +1,10 @@
+mode,calls,setup,chroma,entry_checks,clobber_checks,dirty_returns,restored_calls,cfg_retired,clr_a_pairs,result
+sw,294,14,280,294,294,294,294,0,0,PASS
+i_off,294,14,280,294,294,294,294,294,0,PASS
+i_x0,294,14,280,294,294,294,294,294,0,PASS
+i_x1,294,14,280,294,294,294,294,294,0,PASS
+i_auto,294,14,280,294,294,294,294,294,0,PASS
+a_off,294,14,280,294,294,294,294,294,294,PASS
+a_x0,294,14,280,294,294,294,294,294,294,PASS
+a_x1,294,14,280,294,294,294,294,294,294,PASS
+a_auto,294,14,280,294,294,294,294,294,294,PASS

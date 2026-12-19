@@ -1,0 +1,13 @@
+test,baseline_exit,baseline_cycles,production_exit,production_cycles,fixture
+riscv-dasics-call,55,N/A,0,40523,reserved_word
+riscv-dasics-control-flow,0,66291,0,66291,unchanged
+riscv-dasics-csr-permission,0,220373,0,220373,unchanged
+riscv-dasics-csr,0,11383,0,11383,unchanged
+riscv-dasics-ecall,0,21055,0,21055,unchanged
+riscv-dasics-mem-order,0,274,0,274,unchanged
+riscv-dasics-mem-translation,0,22311,0,22311,unchanged
+riscv-dasics-mem,0,286417,0,286417,unchanged
+riscv-dasics-proreg,0,19258,0,21107,added_arguments
+riscv-dasics-reg-protection,0,25842,0,25842,unchanged
+riscv-dasics-save-prefix,0,21247,0,21247,unchanged
+riscv-dasics-user-trap,0,12445,0,12445,unchanged

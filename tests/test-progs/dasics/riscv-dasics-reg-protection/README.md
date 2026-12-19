@@ -18,6 +18,7 @@
 - [2026-12-11 · 单笔与并发 SAVE 的周期、固定等待 x=0–8 对照及分池限额回归](experiments/2026-12-11-concurrent-save.md)
 - [2026-12-12 至 12-13 · 全部 GPR/FPR 的 SAVE 提前放行、回归与八组五方案对照，含 chroma 的 228 条动态指令](experiments/2026-12-13-scalar-capture.md)
 - [2026-12-13 至 12-14 · SAVE 放行时机与 x、K 交叉实验，含新增浮点负载和色度预测的 IQ/FU 观测](experiments/2026-12-13-capture-x-k/README.md)
+- [2026-12-18 至 12-19 · CLR.G.A 与 CLR.F.A：三种调用门的九档对照、BWaves 25 步和生产版回归](experiments/2026-12-18-clr-argument-mask/README.md)
 
 ## 测试范围
 

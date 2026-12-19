@@ -1,0 +1,10 @@
+mode,family,policy,seeds,calls,pow,fmod,trim,strtok,entry_zero_checks,restore_checks,clobber_readback_checks,cfg_retired,preclears,clr_g,clr_f,leave,ordered_markers,reference_bytes,status
+sw,sw,sw,2,14,2,2,4,6,14,14,14,0,266,0,0,0,1694,624,PASS
+i_off,i,off,2,14,2,2,4,6,14,14,14,14,266,14,14,14,574,624,PASS
+i_x0,i,x0,2,14,2,2,4,6,14,14,14,14,266,14,14,14,574,624,PASS
+i_x1,i,x1,2,14,2,2,4,6,14,14,14,14,266,14,14,14,574,624,PASS
+i_auto,i,auto,2,14,2,2,4,6,14,14,14,14,266,14,14,14,574,624,PASS
+a_off,a,off,2,14,2,2,4,6,14,14,14,14,0,14,14,14,308,624,PASS
+a_x0,a,x0,2,14,2,2,4,6,14,14,14,14,0,14,14,14,308,624,PASS
+a_x1,a,x1,2,14,2,2,4,6,14,14,14,14,0,14,14,14,308,624,PASS
+a_auto,a,auto,2,14,2,2,4,6,14,14,14,14,0,14,14,14,308,624,PASS
